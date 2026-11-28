@@ -19,11 +19,12 @@ The long-term goal is to develop an increasingly autonomous assistant with conte
 - **AI Conversations:** Generate responses with OpenAI `gpt-6.1-terra`, with local Ollama `qwen3:1.7b` fallback for connection failures, rate limits, and server errors.
 - **Voice Activation:** Begin requests with “Jarvis,” “Hey Jarvis,” or “Hi Jarvis,” detected through local Whisper transcription.
 - **Terminal Feedback:** Display listening states, transcriptions, responses, and errors in the terminal.
-- **Text-to-Speech:** Generate spoken responses locally using Kokoro in a worker thread, with chunked playback through native VoiceProcessingIO. SoX mode uses macOS `afplay`; supported speech failures fall back to `say`.
-- **Voice Interruption:** Detect the wake word during model processing or Kokoro speech to cancel the pending interaction and begin a new request. “Jarvis, stop” cancels without requesting a replacement answer.
+- **Text-to-Speech:** Use ElevenLabs `eleven_v4` for primary speech. Native conversational playback streams 24 kHz PCM as it arrives; local-command replies and file-only backends use WAV playback. Kokoro remains a local fallback before playback starts, with `say` available on supported WAV failure paths.
+- **Voice Interruption:** Detect the wake word during model processing or speech to cancel the pending interaction and begin a new request. “Jarvis, stop” cancels without requesting a replacement answer.
 - **Request Cancellation:** Share a per-command abort signal across primary and fallback model requests, cancelling obsolete work on session invalidation or shutdown without cancellation error speech.
 - **Speech Recording:** Capture microphone input through native VoiceProcessingIO and stream 16 kHz mono Int16 PCM to TypeScript, with SoX available as a manual fallback.
 - **Speech Recognition:** Transcribe recorded audio using Whisper.
+- **Faster First Speech:** Stream OpenAI text into complete spoken sentences, use low reasoning effort, and report first-text and first-playback timings. Command-end silence is currently 900 ms.
 - **Voice Activity Detection (VAD):** Detect speech and silence with WebRTC VAD and use listening timeouts to process requests.
 - **Intent Classification:** Use OpenAI with Ollama fallback to route natural-language requests to approved commands, retaining validation and limited previous-command context.
 - **macOS Integration:** Open Safari, Chrome, Visual Studio Code, and Finder. Retrieve the current time, date, and battery status.
@@ -64,6 +65,7 @@ The long-term goal is to develop an increasingly autonomous assistant with conte
 | Swift / VoiceProcessingIO | Native microphone capture, speech playback, and voice processing |
 | SoX          | Fallback microphone capture and resampling |
 | Kokoro / ONNX | Local speech synthesis in a worker thread |
+| ElevenLabs / V4 | Primary speech synthesis with streamed PCM output |
 | macOS `afplay` / `say` | Fallback audio playback and speech |
 | macOS utilities / AppleScript | Application, battery, and Music controls |
 | WebRTC VAD   | Voice activity detection            |
@@ -81,7 +83,7 @@ The long-term goal is to develop an increasingly autonomous assistant with conte
 - SoX
 - Whisper.cpp
 - A working microphone with access granted to the terminal or IDE
-- Internet access for OpenAI requests and initial model downloads
+- Internet access for OpenAI and ElevenLabs requests and initial model downloads
 
 ### Installation
 
@@ -124,7 +126,7 @@ Download the Whisper English base model and place it at `models/ggml-base.en.bin
 
 Ensure executable paths and model locations match your system. Configure `OPENAI_API_KEY` privately for the primary language-model requests. Startup uses Node's `loadEnvFile` before launching the controller; run from the project root with the expected local configuration file available. Never put credential values in source code, logs, or commits.
 
-Kokoro downloads its model on first use and uses the `bm_daniel` voice. The optional ElevenLabs integration is not enabled in the default speech flow.
+Configure `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` privately for primary speech. The active speech path uses `eleven_v4` and `pcm_24000`. Kokoro downloads its model on first use and uses the `bm_daniel` voice. Missing or failed ElevenLabs access can fall back to Kokoro before playback starts.
 
 Customize the assistant personality in `src/conversation/prompt.ts`, the study playlist in `src/commands/executor.ts`, and Kokoro settings in `src/tts/kokoroWorker.ts`.
 
@@ -149,7 +151,7 @@ This selects the fallback for that invocation; it is not an automatic failover. 
 
 Compile before the first run and after changes to the Kokoro worker: the application loads the worker from `dist/tts/kokoroWorker.js`.
 
-Say “Jarvis” followed by a request, such as “Jarvis, open Safari” or “Jarvis, what time is it?” Say “Jarvis, stop” to interrupt Kokoro speech. Press **Ctrl+C** to request shutdown.
+Say “Jarvis” followed by a request, such as “Jarvis, open Safari” or “Jarvis, what time is it?” Say “Jarvis, stop” to interrupt processing or speech. Press **Ctrl+C** to request shutdown.
 
 Conversation history persists by default in `data/conversation-history.json`, which is excluded from Git. Only completed conversational exchanges are saved; interrupted responses and local-command exchanges are not. Saved turns contain the user message, assistant response, and an ISO completion timestamp. The current system prompt is applied at startup rather than stored in that file.
 
@@ -201,7 +203,7 @@ The selected snapshot is wrapped as untrusted reference data in a request-only m
 
 Apple Music controls require an explicit target, such as “Jarvis, pause Apple Music.” They do not control the YouTube study playlist or other players.
 
-To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **43 isolated regression tests**: 15 memory-retrieval cases in `src/tests/memory-context.ts`, 21 cancellation/recovery cases in `src/tests/request-cancellation.ts`, and 7 controller cases in `src/tests/processing-interruption.ts`. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
+To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **217 isolated regression tests** covering memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
 
 ```bash
 swift native/audio/main.swift --test-streaming-buffer
@@ -215,9 +217,9 @@ JARVIS is being developed around several core responsibilities:
 
 ### Conversational AI
 
-Processes natural-language input, manages recent conversational context, and generates responses through OpenAI's Responses API using `gpt-6.1-terra` and `store: false`. The request contains the current system prompt, bounded history, selected saved facts when relevant, and the current user message. `src/conversation/history.ts` validates the versioned archive. New pairs enter history only after speech completes and the originating session is still current.
+Processes natural-language input, manages recent conversational context, and generates responses through OpenAI's Responses API using `gpt-6.1-terra`, low reasoning effort, and `store: false`. Conversation uses streamed text deltas so complete sentences can reach speech before the full answer finishes generating. The request contains the current system prompt, bounded history, selected saved facts when relevant, and the current user message. `src/conversation/history.ts` validates the versioned archive. New pairs enter history only after confirmed model completion, successful speech, and a current, uncancelled session.
 
-Both OpenAI clients use a 30-second timeout with SDK retries disabled. Connection errors (including timeouts), HTTP 429, and HTTP 5xx permit Ollama fallback. Authentication/configuration errors, incomplete OpenAI responses, and empty conversational output do not trigger fallback. OpenAI responses must have status `completed`. Local fallback requests also have 30-second abort signals; classification uses `/api/generate`, and conversation uses `/api/chat`. Classification and conversation are separate stages, so their timeouts can accumulate. These are not a single end-to-end deadline.
+Both OpenAI clients use a 30-second timeout with SDK retries disabled. Connection errors (including timeouts), HTTP 429, and HTTP 5xx permit Ollama fallback before playback starts; an answer is not restarted after partial playback. Authentication/configuration errors, incomplete OpenAI responses, and empty conversational output do not trigger fallback. Streamed responses require an explicit completed event with status `completed`; unfinished answers are not saved. The SDK stream controller is aborted when the speech attempt exits. Local fallback requests also have 30-second abort signals; classification uses `/api/generate`, and conversation uses `/api/chat`. Classification and conversation are separate stages, so their timeouts can accumulate. These are not a single end-to-end deadline.
 
 Each command owns an `AbortController`, and both model stages receive its signal. Starting a replacement command aborts the previous controller. Wake-word interruption during speech, session reset, and shutdown abort and clear the active controller. Primary requests receive the signal through SDK request options; local fetches combine it with their timeout using `AbortSignal.any`. The caller's aborted signal means intentional cancellation, while a provider-only timeout still follows normal fallback/error recovery.
 
@@ -225,7 +227,7 @@ Cancelled classification returns `CANCELLED` without executing a command. Cancel
 
 Wake-word monitoring now continues during `PROCESSING` as well as `IDLE` and `SPEAKING`. Processing starts with cleared wake/pending buffers so the original command audio is not reused as an interruption. Once a new wake word is recognized during processing or speech, JARVIS invalidates the old session, aborts its requests, and listens for the replacement command. “Jarvis, stop” uses the existing stop route to return to readiness without a model request. Detection still depends on VAD, periodic wake checks, Whisper transcription, and command-end detection; it is not instantaneous. Plain background speech without a recognized wake word does not replace the request.
 
-The wake snapshot captures its state and session before transcription. Matching uses that captured state, while current-state, session, and shutdown checks decide whether the result can still apply. Request cancellation does not cancel Whisper transcription, undo completed commands or memory writes, or guarantee that a remote server stops computation. Kokoro playback is stopped separately from network cancellation.
+The wake snapshot captures its state and session before transcription. Matching uses that captured state, while current-state, session, and shutdown checks decide whether the result can still apply. Request cancellation does not cancel Whisper transcription, undo completed commands or memory writes, or guarantee that a remote server stops computation. Playback stops separately; the PCM speech runner also aborts its active ElevenLabs request.
 
 History saves run through a serialized Promise queue using snapshots. Each save writes a unique temporary file beside the destination and renames it into place; failed writes or renames attempt temporary-file cleanup while preserving the original error. This prevents partial-file replacement during normal operation. It does not provide coordination between multiple concurrently running JARVIS instances or guaranteed durability through a power failure.
 
@@ -235,9 +237,17 @@ The Swift helper in `native/audio/main.swift` captures 44.1 kHz mono Float32 mic
 
 ### Speech Synthesis
 
-Splits responses into chunks of up to 200 characters and generates audio sequentially through a Kokoro worker thread. TypeScript sends WAV paths and request IDs as newline-delimited JSON commands to the native helper's stdin. Swift loads and converts speech outside the real-time callback, then plays it through the same VoiceProcessingIO unit used for capture, providing a playback reference for echo processing. Completion and stop events settle waiting playback requests before temporary WAV files are removed.
+Complete sentences from streamed model text pass through the speech chunker, with chunks bounded to 200 characters. Native conversations feed ElevenLabs V4 PCM into one playback stream across successive text chunks. TypeScript sends at most 4096 PCM bytes per Base64-encoded command and waits for acceptance before sending another packet. Swift persistently resamples 24 kHz mono Int16 PCM into 44.1 kHz Float32 and feeds a circular playback buffer through the same VoiceProcessingIO unit used for capture. Conversion and command processing remain outside the real-time audio callback. Completion requires ended input and a drained buffer; a temporarily empty buffer outputs silence while waiting for more audio.
+
+If PCM synthesis fails before the first playback request, buffered text is replayed through local Kokoro without rereading or duplicating model text. Once playback starts, failures stop the response rather than replay it. Local-command replies and file-only backends retain WAV generation; the WAV runner prepares one chunk ahead while the current file plays and deletes owned temporary files. TypeScript sends WAV paths and IDs to native playback or uses `afplay` in SoX mode.
 
 SoX mode retains `afplay` playback. The speech wrapper uses `say` for supported failure paths; this fallback uses a separate playback path and does not have the same native interruption behavior. Native playback requests have a two-minute timeout, followed by a STOP request and a two-second acknowledgement limit. An unresponsive helper is terminated and the controller shuts down; restarting JARVIS is required.
+
+### Speech Timing
+
+`transcription` and `classification` measure individual stages. `request_to_first_text_delta` starts at the conversational OpenAI request and ends at its first nonempty text delta. `processing_to_first_speech_text` measures PROCESSING to the first complete sentence; `processing_to_first_playback_request` measures PROCESSING to the first audio submission. Their difference isolates opening-audio preparation. These are playback-request timings, not exact audible onset, and exclude the 900 ms command-end silence threshold.
+
+In a user-run two-request comparison per mode, WAV preparation averaged **1245 ms** versus **657 ms** for PCM (about **47% lower**). PROCESSING-to-first-playback averaged **4762 ms** versus **3521 ms**. The latter also includes varying classification/generation latency, and the generated sentences differed; this is a small live sample, not a controlled benchmark or latency guarantee. Further latency work remains under development.
 
 ### Intent Classification
 
@@ -277,6 +287,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Add OpenAI classification and conversation with validated routing and local Ollama fallback.
 - [x] Cancel obsolete primary/fallback model requests and distinguish intentional cancellation from timeout/error recovery.
 - [x] Recognize wake-word stop/replacement requests during processing, preserving speech interruption and guarding late wake results.
+- [x] Stream model text into ElevenLabs V4 PCM playback, retain pre-playback Kokoro fallback, and measure faster first speech (Milestone 16).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 
@@ -302,8 +313,8 @@ JARVIS uses a hybrid local/cloud architecture.
 - Primary classification sends the classification prompt, current utterance, known memory keys, and relevant previous-command context to OpenAI. Conversation sends the current system prompt, bounded recent exchanges, selected relevant fact values, and the current utterance.
 - `store: false` is set on Responses API requests; it does not make inference local or establish a blanket zero-retention guarantee.
 - Local fallback inference is handled through Ollama. It is availability fallback, not a selectable offline-only mode; primary requests still try OpenAI first.
-- Whisper transcription and default Kokoro speech synthesis run locally after model downloads.
-- The optional ElevenLabs integration sends text to an external service when enabled.
+- Whisper transcription and fallback Kokoro synthesis run locally after model downloads.
+- Primary ElevenLabs synthesis sends response text to an external service; PCM streaming changes delivery timing, not where synthesis runs.
 - Sensitive configuration files and credentials should not be committed.
 - Saved history and facts remain local JSON files under Git-ignored `data/`; Git exclusion does not encrypt them.
 - Microphone recordings and generated audio should remain excluded from version control unless explicitly intended as test assets.

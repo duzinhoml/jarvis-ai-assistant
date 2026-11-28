@@ -1,4 +1,7 @@
-export const chunkText = (text: string): string[] => {
+export const chunkText = (text: string, maxLength: number = 200): string[] => {
+  if (!Number.isInteger(maxLength) || maxLength <= 0)
+    throw new Error("Speech chunk length must be a positive integer.");
+
   const sentences = text
     .split(/(?<=[.!?])\s+/)
     .map((sentence) => sentence.trim())
@@ -6,7 +9,6 @@ export const chunkText = (text: string): string[] => {
 
   const chunks: string[] = [];
   let currentChunk: string = "";
-  const maxLength = 200;
 
   for (const sentence of sentences) {
     if (sentence.length > maxLength) {
@@ -62,4 +64,25 @@ const wordChunkText = (sentence: string, maxLength: number): string[] => {
   if (currentWordChunk) chunks.push(currentWordChunk);
 
   return chunks;
+};
+
+export const chunkSpeechText = (text: string): string[] => {
+  const normalizedText = text.trim().replace(/\s+/g, " ");
+  const sentences = normalizedText
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length);
+  const firstSentence = sentences[0];
+
+  if (!firstSentence) return [];
+
+  const chunkedText = chunkText(firstSentence);
+  const firstChunk = chunkedText[0];
+
+  if (!firstChunk) return [];
+
+  const remainingText = normalizedText.slice(firstChunk.length).trim();
+  const remainingChunks = chunkText(remainingText);
+
+  return [firstChunk, ...remainingChunks];
 };

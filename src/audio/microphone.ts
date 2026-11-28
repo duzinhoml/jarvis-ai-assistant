@@ -3,20 +3,38 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 export type ListeningState = "IDLE" | "LISTENING" | "PROCESSING" | "SPEAKING";
 export type NativePlaybackCommand =
   | { type: "play"; id: number; path: string }
-  | { type: "stop"; id: number };
+  | { type: "stop"; id: number }
+  | { type: "streamStart"; id: number; sampleRate: 24000 }
+  | { type: "streamChunk"; id: number; pcmBase64: string }
+  | { type: "streamEnd"; id: number };
 export type NativePlaybackEvent =
   | { type: "playbackFinished"; id: number }
   | { type: "playbackStopped"; id: number }
-  | { type: "playbackError"; id: number; message: string };
+  | { type: "playbackError"; id: number; message: string }
+  | { type: "streamReady"; id: number; maxChunkBytes: 4096 }
+  | { type: "streamChunkAccepted"; id: number };
 
 export const isNativePlaybackEvent = (
   value: unknown,
 ): value is NativePlaybackEvent => {
   if (typeof value !== "object" || value === null) return false;
-  if (!("id" in value) || !Number.isSafeInteger(value.id)) return false;
+  if (
+    !("id" in value) ||
+    typeof value.id !== "number" ||
+    !Number.isSafeInteger(value.id) ||
+    value.id <= 0
+  )
+    return false;
   if (!("type" in value)) return false;
 
-  if (value.type === "playbackFinished" || value.type === "playbackStopped") {
+  if (
+    value.type === "playbackFinished" ||
+    value.type === "playbackStopped" ||
+    (value.type === "streamReady" &&
+      "maxChunkBytes" in value &&
+      value.maxChunkBytes === 4096) ||
+    value.type === "streamChunkAccepted"
+  ) {
     return true;
   }
 

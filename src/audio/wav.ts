@@ -1,11 +1,14 @@
-const sampleRate = 16000;
 const channels = 1;
 const bitsPerSample = 16;
 
-const byteRate = sampleRate * channels * (bitsPerSample / 8);
 const blockAlign = channels * (bitsPerSample / 8);
 
-export const createWavBuffer = (pcmData: Buffer): Buffer => {
+export const createWavBuffer = (
+  pcmData: Buffer,
+  sampleRate: number = 16000,
+): Buffer => {
+  const byteRate = sampleRate * channels * (bitsPerSample / 8);
+
   const header = Buffer.alloc(44);
   header.write("RIFF", 0, "ascii");
   header.write("WAVE", 8, "ascii");

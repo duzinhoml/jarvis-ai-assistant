@@ -20,6 +20,7 @@ Its main responsibilities are:
 - Execute explicit long-term memory commands through a separate validated fact store and update queue.
 - Supply bounded relevant facts to conversational requests and coordinate OpenAI-first routing with local Ollama fallback.
 - Cancel obsolete primary/fallback requests while retaining session guards and distinguishing cancellation from recoverable provider failures.
+- Stream complete model sentences into ElevenLabs PCM playback, retain replay-safe local speech fallback, and measure first-speech latency.
 
 ---
 
@@ -52,12 +53,12 @@ Wait for **“Voice processing enabled…”** before speaking. The initial “I
 ```ts
 configureNativePlayback(
   microphoneSource === "native"
-    ? { play: playNativeAudio, stop: stopNativeAudio }
+    ? { play: playNativeAudio, stop: stopNativeAudio, stream: playNativeStream }
     : null,
 );
 ```
 
-Kokoro receives playback functions from the controller instead of managing the Swift child process directly. In native mode, Swift converts each generated WAV to 44.1 kHz mono Float32 and plays it through the same VoiceProcessingIO unit that captures the microphone. This provides a playback reference for echo processing. File loading and conversion remain outside the speaker callback.
+The speech layer receives playback functions from the controller instead of managing the Swift child process directly. Native conversations use `stream` for incoming ElevenLabs V4 PCM; local-command replies and file-based fallback use `play` for completed WAV files. Swift converts both paths to 44.1 kHz mono Float32 and plays them through the same VoiceProcessingIO unit that captures the microphone, providing a playback reference for echo processing. File loading, PCM decoding, and resampling remain outside the speaker callback.
 
 Selecting SoX also selects the existing `afplay` playback path. It is a manual fallback, not an automatic restart or failover after native-process failure:
 
@@ -78,13 +79,22 @@ Commands use IDs to associate each response with its waiting playback request:
 ```json
 {"type":"play","id":1,"path":"/absolute/path/to/speech.wav"}
 {"type":"stop","id":1}
+{"type":"streamStart","id":2,"sampleRate":24000}
+{"type":"streamChunk","id":2,"pcmBase64":"AQACAA=="}
+{"type":"streamEnd","id":2}
 ```
 
-Swift responds with `playbackFinished`, `playbackStopped`, or `playbackError`. Each event contains the request ID; errors also include a `message`.
+Swift responds with `playbackFinished`, `playbackStopped`, or `playbackError`. Each event contains a positive safe-integer request ID; errors also include a `message`. Streaming additionally reports `streamReady` with `maxChunkBytes: 4096`, and `streamChunkAccepted`. These acknowledge readiness or buffering, not finished playback.
 
 The controller uses `createInterface()` from `node:readline` because a pipe chunk may contain part of a line or several lines. Each line is parsed as JSON and checked with `isNativePlaybackEvent()`; ordinary diagnostics are displayed unchanged.
 
-`playNativeAudio()` registers a Promise in `pendingNativePlayback` **before** sending PLAY. A finished or stopped event resolves that Promise; an error event rejects it. Both paths remove the request and clear its timers. Writing a command to stdin only confirms transmission, not playback completion. Kokoro waits for the playback Promise before deleting the temporary WAV or advancing to the next chunk.
+`waitForNativePlayback()` registers a Promise in `pendingNativePlayback` **before** either playback path sends its start command. A finished or stopped event resolves that Promise; an error event rejects it. Both paths remove the request and clear its timers. Writing a command to stdin only confirms transmission, not playback completion. File playback waits for completion before deleting the current temporary WAV; generation can prepare one subsequent chunk during playback.
+
+`playNativeStream()` waits for readiness, splits incoming bytes through `chunkPCMStream()`, sends one packet at a time, and waits for each acceptance. Packets contain at most 4096 bytes and complete two-byte Int16 samples; arbitrary network boundaries are joined without losing bytes, and an odd final remainder is rejected. Base64 commands fit the receiver's 8192-byte line limit. `streamEnd` has no separate acknowledgment: the sender waits for `playbackFinished` after the audio drains.
+
+`createStreamAcknowledgmentTracker()` registers before sending, rejects duplicate concurrent waits for the same ID, and applies a five-second acknowledgment timeout. Terminal events also reject an outstanding acknowledgment wait, while still settling overall playback. Process/pipe failure rejects all outstanding waits. Aborting a stream requests STOP through a shared promise; cleanup waits up to two seconds for sending and completion before terminating an unresponsive helper.
+
+Swift keeps one persistent 24-to-44.1 kHz converter per playback stream and a producer/consumer circular playback buffer. An empty open stream outputs silence rather than reporting completion. If the ring is full, the receiver retains one converted packet and delays its acceptance while continuing to poll for STOP. Input end flushes the converter and marks the stream ended only after the final samples are queued. The audio callback finishes after that flag is visible and the buffer has drained.
 
 ### Conversation History
 
@@ -231,9 +241,11 @@ The system prompt directs the model to use current saved facts over stale conver
 
 `src/main.ts` loads configuration using Node's `loadEnvFile` before starting the controller. Configure `OPENAI_API_KEY` privately and run from the project root. Credential values must not appear in source, diagnostics, or version control.
 
-Both classification and conversation use `gpt-6.1-terra` through the OpenAI Responses API with `store: false`. Classification sends its prompt, current input, known fact keys, and limited previous-command context. Conversation sends the bounded message sequence described above. Speech transcription, Kokoro synthesis, native audio, and history/fact files remain local; selected text context is sent to OpenAI. `store: false` is not an offline or blanket zero-retention guarantee.
+Both classification and conversation use `gpt-6.1-terra` through the OpenAI Responses API with `store: false` and `reasoning.effort: "low"`. Classification sends its prompt, current input, known fact keys, and limited previous-command context. Conversation sends the bounded message sequence described above and requests streamed output. Whisper transcription, fallback Kokoro synthesis, native audio, and history/fact files remain local; selected context is sent to OpenAI and primary speech text is sent to ElevenLabs. `store: false` is not an offline or blanket zero-retention guarantee.
 
-Each client has a **30,000 ms timeout** and **`maxRetries: 0`**. The provider-selection catch permits fallback only for SDK connection errors (including timeouts), HTTP **429**, or HTTP **5xx**. Other errors produce fixed diagnostics. Responses must report `status === "completed"` before their text is used; incomplete responses do not trigger fallback. Conversational whitespace-only output is rejected before speech or history.
+Each client has a **30,000 ms timeout** and **`maxRetries: 0`**. The provider-selection catch permits fallback only for SDK connection errors (including timeouts), HTTP **429**, or HTTP **5xx**, before playback starts. Other errors produce fixed diagnostics. Classification requires a completed response before routing. Conversation can begin speaking complete sentences before generation finishes, but requires an explicit `response.completed` event with completed status before saving a turn. Failed/incomplete events, explicit error events, and unconfirmed stream termination fail the turn; an unfinished final sentence is not flushed. Whitespace-only conversational output is rejected. After partial playback, the answer is not restarted through Ollama.
+
+`readResponseDeltas()` accepts only output-text deltas and accumulates the exact final answer in per-request state. `streamSpeechSentences()` separates complete sentences, flushing a final fragment only on normal confirmed stream completion. `onSpeaking` runs once for the first sentence; speech success, confirmed completion, caller cancellation, and session ownership are all checked before history is updated. A nested `finally` aborts the SDK stream controller when the speech attempt exits, including early failure, without aborting the caller's shared signal.
 
 Local fallback uses `qwen3:1.7b` at `http://localhost:11434`: classification POSTs to `/api/generate`, while conversation POSTs to `/api/chat` with the same request messages and temperature zero. Both create `AbortSignal.timeout(30000)` and combine it with the optional caller signal using `AbortSignal.any`; without a caller signal, only the timeout is used. Conversation checks the HTTP result and `data?.message?.content` before using text. Classification retains its allowlist, memory validators, and explicit-intent guards regardless of provider. A failed classifier returns `ERROR`; intentional cancellation instead returns `CANCELLED`. Neither result executes a command.
 
@@ -460,7 +472,7 @@ The current `src/audio/frameBuffer.ts` produces **30 ms frames**: 480 samples, o
 ```ts
 let vadSilentFrames = 0;
 let vadVoiceDetected = false;
-const VAD_SILENCE_FRAMES = 50;
+const VAD_SILENCE_FRAMES = 30;
 let idleSpeechDetected = false;
 ```
 
@@ -468,14 +480,14 @@ let idleSpeechDetected = false;
 | -------------------- | ------------------------------------------------- |
 | `vadSilentFrames`    | Counts consecutive silent frames                  |
 | `vadVoiceDetected`   | Indicates command speech was detected or inferred |
-| `VAD_SILENCE_FRAMES` | Sets the silence threshold to 50 frames           |
+| `VAD_SILENCE_FRAMES` | Sets the silence threshold to 30 frames           |
 | `idleSpeechDetected` | Indicates speech occurred while IDLE or SPEAKING  |
 
 When VAD detects voice during `LISTENING`, the silence counter resets to zero.
 
 When VAD detects silence, the counter increases.
 
-With the current 30 ms frames, 50 consecutive silent frames represent approximately **1.5 seconds** of audio, not 50 milliseconds.
+With the current 30 ms frames, 30 consecutive silent frames represent approximately **900 ms** of audio. Milestone 16 reduced the previous 50-frame (1.5-second) threshold. A shorter threshold reduces the wait after a finished request, but also leaves less room for pauses within a command.
 
 ---
 
@@ -630,7 +642,7 @@ Command processing can be triggered by silence only when:
 
 1. JARVIS is listening.
 2. Command speech has been detected or inferred.
-3. At least 50 consecutive silent frames have been counted.
+3. At least 30 consecutive silent frames have been counted (900 ms at 30 ms per frame).
 
 The speech requirement prevents silence alone from triggering command processing.
 
@@ -736,7 +748,7 @@ if (
 When the wake word is confirmed while processing or speaking:
 
 1. **`sessionId++` and `abortActiveRequest()`**: Invalidate the prior session and cancel its active provider requests; stale asynchronous results remain guarded by session checks.
-2. **`stopKokoroPlayback()`**: Increments Kokoro's separate `speechSession` counter so older speech cannot advance to another chunk. In native mode it sends STOP for pending playback IDs; in SoX mode it interrupts the active `afplay` process with `SIGTERM`.
+2. **`stopKokoroPlayback()`**: Retains its historical name but stops the shared speech session for both providers. It increments `speechSession` and aborts/clears the active PCM stream controller, cancelling the audio request. Native mode sends STOP for pending playback IDs; SoX mode interrupts `afplay` with `SIGTERM`.
 3. **Buffer reset**: Discards prior command audio and seeds the new command buffer with the captured wake-word audio and any pending chunks.
 4. **Immediate listening**: Switches `state = "LISTENING"` and records the user's new request without requiring an idle transition or cooldown.
 
@@ -909,3 +921,46 @@ Live fallback-path tests verified “Jarvis, stop” during processing, followed
 `src/tests/processing-interruption.ts` adds **7 controller tests**, bringing `npm test` to **43 cases**. `helpers/voice-harness.ts` evaluates the real controller with synthetic microphone events/VAD, queued transcripts, substituted commands/providers/speech, in-memory file operations, timers, and environment. It never starts the real microphone, Whisper, model clients, or storage. The tests cover processing stop/recovery, replacement during classification, fresh wake audio, ignoring speech without a wake word, captured-state matching across the processing-to-speaking race, stale transcription after shutdown, and old-command cleanup preserving a replacement's controller.
 
 This milestone enables recognition during processing; it does not make recognition instantaneous, cancel existing transcription subprocesses, or reverse completed side effects. Wake polling, VAD, Whisper latency, the three-second wake buffer, and the five-second pending buffer remain relevant operational limits.
+
+## 18. Milestone 16: Response Latency and Faster First Speech
+
+### Text and Audio Streaming
+
+Conversational OpenAI text now flows through complete-sentence extraction and `iterateSpeechChunks()`. Text chunks remain bounded to 200 characters; unusually long sentences can still be split. The prompt prefers a short useful opening sentence, but this is a style preference rather than an enforced word limit. Sentence splitting uses punctuation followed by whitespace; it is not a general linguistic parser.
+
+`speakStream()` selects native PCM when `canStreamNativePlayback()` reports support. `playStreamedSpeech()` joins successive text chunks' ElevenLabs audio into one native stream. `streamElevenLabsAudio()` uses `eleven_v4` and `pcm_24000`, yielding bytes instead of waiting for a complete WAV. The runner combines caller cancellation with its own controller, checks session ownership around yielded audio, and aborts its controller during cleanup. Identity checks prevent old cleanup from clearing a newer controller.
+
+The ElevenLabs request has a 30-second timeout, no SDK retries, and a combined timeout/caller abort signal. Each synthesis request is limited to 2,880,000 bytes (60 seconds of 24 kHz mono Int16 PCM); empty or incomplete final PCM is rejected. Provider failures expose fixed messages, while caller cancellation and timeout remain distinguishable. The request configuration is read privately at runtime; the tests use synthetic environments.
+
+`createSpeechReplay()` retains text consumed before playback. If PCM synthesis fails before the first playback request, `speakStream()` retries that text and the unread source through Kokoro, without requesting the model answer again. The first playback request commits the input, clears retained text, and forbids a new replay. A failure afterward stops speech rather than repeating the answer. Explicit asynchronous cleanup closes the retained source and observes cleanup errors.
+
+Local-command/memory replies still use `speak()` and completed WAV audio. File-only backends, including manual SoX mode, also retain WAV generation. The WAV runner starts preparing one subsequent audio chunk while the current one plays. Native mode loads and converts WAV files outside the audio callback; SoX mode uses `afplay`. Supported pre-playback file failures can fall back from ElevenLabs to Kokoro and then `say`; PCM fallback does not restart an answer after playback begins.
+
+### Timing Definitions and Live Measurements
+
+| Log stage                              | Measurement origin and endpoint                                                   |
+| -------------------------------------- | --------------------------------------------------------------------------------- |
+| `transcription`                        | Individual command transcription duration                                         |
+| `classification`                       | Individual intent classification duration                                         |
+| `request_to_first_text_delta`          | Conversational request start to its first nonempty output-text delta              |
+| `processing_to_first_speech_text`      | PROCESSING start to the first complete sentence available for synthesis           |
+| `processing_to_first_playback_request` | PROCESSING start to the first WAV playback attempt or first PCM packet submission |
+
+The two PROCESSING-relative timestamps are cumulative; the other durations must not be added to them. Subtract first-speech-text from first-playback-request to estimate opening-audio preparation. Logs do not measure exact audible onset and exclude the current 900 ms silence threshold before PROCESSING. `Processing chunk:` logs text supplied for synthesis, not every binary packet. The complete `J.A.R.V.I.S.:` response is logged once confirmed generation completes; audio may still be playing.
+
+A live WAV/PCM comparison used two requests per mode asking for a three-sentence computer explanation:
+
+| Mode                         | Opening-audio preparation, runs | Mean preparation | Mean PROCESSING to first playback request |
+| ---------------------------- | ------------------------------- | ---------------- | ----------------------------------------- |
+| ElevenLabs V4, completed WAV | 1169 / 1321 ms                  | 1245 ms          | 4762 ms                                   |
+| ElevenLabs V4, streamed PCM  | 640 / 674 ms                    | 657 ms           | 3521 ms                                   |
+
+Opening-audio preparation fell by about 47%. Total measured wait fell by about 26%, but differing classification/generation times contributed to that result, and the generated sentences differed. These small live samples are not a controlled benchmark or a guarantee. Earlier Kokoro full-sentence samples averaged approximately 10.34 seconds from PROCESSING to first playback request; multiple changes across the milestone contributed to the improvement from that baseline. Further work on classification, model startup, and end-of-speech detection remains possible.
+
+### Validation Checkpoint
+
+At closeout, **217 isolated tests pass**, along with TypeScript checking, Swift compilation, and native offline playback self-tests. The expanded suite covers delta completion/failure, sentence/chunk iteration, cancellation, replay and commit behavior, native event validation, acknowledgment matching/timeouts, byte preservation, backpressure, bounded STOP recovery, first-playback callbacks, fallback selection, file cleanup, and existing memory/controller behavior. Tests substitute provider clients, runtime configuration, audio processes, and storage; they do not start the real microphone, read saved user data or credentials, or make API calls.
+
+Native `--test-playback` additionally exercises circular playback wraparound and starvation, end/drain semantics, overflow prevention, persistent PCM resampling with packet-boundary continuity and preserved pitch/duration, streaming command validation, acceptance backpressure, STOP during a full buffer, and existing WAV playback. Missing STOP acknowledgment and forced termination are exercised with simulated timers, not by hanging a real audio device.
+
+User-run live tests passed normal conversational PCM playback, interruption during speech followed by a successful time command, and replacement before first speech without resuming the old explanation. A temporary diagnostic forced a pre-playback ElevenLabs failure; the Kokoro warning appeared and the following time command succeeded. The diagnostic was removed, and `canStreamNativePlayback()` was restored to its capability check after the WAV/PCM comparison. The duplicate chunk log in that diagnostic represented the failed synthesis attempt and its retry, not two playback requests. Perceived voice naturalness and real-device behavior require live listening; offline tests alone do not establish them.

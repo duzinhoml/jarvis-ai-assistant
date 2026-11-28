@@ -1,8 +1,12 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { transformSync } from "esbuild";
+import { performance } from "node:perf_hooks";
 import { isValidLocalCommand } from "../../commands/router.js";
 import { buildMemoryContext, isMemoryCommand } from "../../memory/index.js";
+import { readResponseDeltas } from "../../conversation/streamResponse.js";
+import { streamSpeechSentences } from "../../tts/streamText.js";
+import type { ResponseStreamEvent } from "openai/resources/responses/responses";
 
 type RequestOptions = { signal?: AbortSignal | undefined };
 type ModelReply = { status: string; output_text: string };
@@ -47,8 +51,9 @@ export function localReply(
 
 type HarnessOptions = {
   primary?: (options: RequestOptions) => Promise<ModelReply>;
+  stream?: (options: RequestOptions) => AsyncIterable<ResponseStreamEvent>;
   fallback?: (options: RequestInit) => Promise<LocalReply>;
-  speak?: () => Promise<boolean>;
+  speak?: (onPlaybackRequested?: () => void) => Promise<boolean>;
 };
 
 export function requestHarness(options: HarnessOptions = {}) {
@@ -56,30 +61,61 @@ export function requestHarness(options: HarnessOptions = {}) {
   const logs: unknown[][] = [];
   const warnings: unknown[][] = [];
   const errors: unknown[][] = [];
+  const spoken: string[] = [];
   const timeouts: { milliseconds: number; controller: AbortController }[] = [];
+  const streamControllers: AbortController[] = [];
+  function wrapStream(events: AsyncIterable<unknown>) {
+    const controller = new AbortController();
+    streamControllers.push(controller);
+    return { controller, [Symbol.asyncIterator]: () => events[Symbol.asyncIterator]() };
+  }
 
   class FakeOpenAI {
     static APIError = FakeAPIError;
     static APIConnectionError = FakeConnectionError;
     responses = {
-      create: async (_body: unknown, requestOptions: RequestOptions) => {
+      create: async (body: { stream?: boolean }, requestOptions: RequestOptions) => {
         calls.primary++;
-        return options.primary
+        if (body.stream && options.stream) return wrapStream(options.stream(requestOptions));
+        const reply = await (options.primary
           ? options.primary(requestOptions)
-          : { status: "completed", output_text: "GET_TIME" };
+          : { status: "completed", output_text: "GET_TIME" });
+        if (!body.stream) return reply;
+        return wrapStream((async function* () {
+          yield { type: "response.output_text.delta", delta: reply.output_text };
+          yield { type: "response.completed", response: { status: reply.status } };
+        })());
       },
     };
   }
 
   const imports: Record<string, unknown> = {
+    "node:perf_hooks": { performance },
     openai: FakeOpenAI,
     "./router.js": { isValidLocalCommand },
     "../memory/index.js": { buildMemoryContext, isMemoryCommand },
     "./index.js": { MAX_CONTEXT_TURNS: 10, MAX_CONTEXT_CHARACTERS: 6000 },
+    "./streamResponse.js": { readResponseDeltas },
     "../tts/index.js": {
-      speak: async () => {
+      streamSpeechSentences,
+      speakStream: async (input: AsyncIterable<string>, notify?: () => void) => {
+        let started = false;
+        try {
+          for await (const sentence of input) {
+            if (!started) { calls.speech++; started = true; }
+            spoken.push(sentence);
+            if (options.speak) {
+              if (!(await options.speak(notify))) return false;
+            } else notify?.();
+          }
+          return true;
+        } catch { return false; }
+      },
+      speak: async (_text: string, onPlaybackRequested?: () => void) => {
         calls.speech++;
-        return options.speak ? options.speak() : true;
+        if (options.speak) return options.speak(onPlaybackRequested);
+        onPlaybackRequested?.();
+        return true;
       },
     },
   };
@@ -139,6 +175,8 @@ export function requestHarness(options: HarnessOptions = {}) {
     logs,
     warnings,
     errors,
+    spoken,
     timeouts,
+    streamControllers,
   };
 }

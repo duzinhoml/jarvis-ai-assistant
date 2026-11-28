@@ -7,6 +7,10 @@ import {
   resetAudioBuffers,
   AudioFrameBuffer,
   createWavBuffer,
+  createStreamAcknowledgmentTracker,
+  type NativePlaybackCommand,
+  type NativePlaybackEvent,
+  chunkPCMStream,
 } from "../audio/index.js";
 import {
   loadConversationHistory,
@@ -43,6 +47,7 @@ import {
   type MemoryFact,
   type MemoryFile,
 } from "../memory/index.js";
+import { performance } from "node:perf_hooks";
 
 export const startVoiceController = async (): Promise<void> => {
   // Loading Conversation History
@@ -224,23 +229,141 @@ export const startVoiceController = async (): Promise<void> => {
     { resolve: () => void; reject: (error: Error) => void }
   >();
 
+  const streamAcknowledgments = createStreamAcknowledgmentTracker();
+
   let nextNativePlaybackId = 0;
 
-  const playNativeAudio = (path: string): Promise<void> => {
+  const playNativeStream = async (
+    pcm: AsyncIterable<Uint8Array>,
+    signal?: AbortSignal,
+    onPlaybackRequested?: () => void,
+  ): Promise<void> => {
+    if (signal?.aborted) {
+      throw new DOMException(
+        "Native audio streaming was cancelled.",
+        "AbortError",
+      );
+    }
+
+    let playbackReported: boolean = false;
+
+    const id = ++nextNativePlaybackId;
+    const completion = waitForNativePlayback(id);
+
+    let stopPromise: Promise<void> | undefined;
+    const ensureStopped = async (): Promise<void> => {
+      if (!stopPromise) stopPromise = stopNativeStream(id, completion);
+      return stopPromise;
+    };
+
+    void completion.catch(() => {});
+
+    const onAbort = (): void => {
+      void ensureStopped().catch(() => {
+        console.error("Failed to stop native audio streaming cleanly.");
+      });
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      await sendNativeStreamCommand(
+        { type: "streamStart", id, sampleRate: 24000 },
+        signal,
+      );
+
+      for await (const packet of chunkPCMStream(pcm, signal)) {
+        if (!playbackReported) {
+          playbackReported = true;
+          onPlaybackRequested?.();
+        }
+
+        await sendNativeStreamCommand(
+          { type: "streamChunk", id, pcmBase64: packet.toString("base64") },
+          signal,
+        );
+      }
+
+      if (signal?.aborted) {
+        throw new DOMException(
+          "Native audio streaming was cancelled.",
+          "AbortError",
+        );
+      }
+
+      await sendNativePlaybackCommand(child, { type: "streamEnd", id });
+      await completion;
+
+      if (signal?.aborted) {
+        throw new DOMException(
+          "Native audio streaming was cancelled.",
+          "AbortError",
+        );
+      }
+    } catch (error) {
+      try {
+        await ensureStopped();
+      } catch (error) {
+        console.error("Failed to stop native audio streaming cleanly.");
+      }
+
+      pendingNativePlayback
+        .get(id)
+        ?.reject?.(
+          error instanceof Error
+            ? error
+            : new Error("Native audio streaming failed."),
+        );
+      throw error;
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+  };
+
+  const requestNativeStreamStop = async (id: number): Promise<void> => {
+    if (!pendingNativePlayback.get(id)) return;
     if (
-      isShuttingDown ||
       child.killed ||
       child.exitCode !== null ||
       child.signalCode !== null ||
       child.stdin.destroyed ||
       !child.stdin.writable
     ) {
-      return Promise.reject(new Error("Native audio playback is unavailable"));
+      return;
     }
 
-    const id = ++nextNativePlaybackId;
+    await sendNativePlaybackCommand(child, { type: "stop", id });
+  };
 
-    return new Promise((resolve, reject) => {
+  const stopNativeStream = async (
+    id: number,
+    completion: Promise<void>,
+  ): Promise<void> => {
+    if (!pendingNativePlayback.get(id)) return;
+
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timeout = setTimeout(() => {
+        reject(new Error("Native stream did not acknowledge STOP."));
+      }, 2000);
+    });
+
+    try {
+      await Promise.race([
+        Promise.all([requestNativeStreamStop(id), completion]),
+        deadline,
+      ]);
+    } catch (error) {
+      child.kill("SIGKILL");
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+
+  const waitForNativePlayback = async (id: number): Promise<void> => {
+    await new Promise<void>((resolve, reject) => {
       let timedOut = false;
       let stopTimeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -286,15 +409,36 @@ export const startVoiceController = async (): Promise<void> => {
         resolve: finish,
         reject: fail,
       });
-
-      sendNativePlaybackCommand(child, {
-        type: "play",
-        id,
-        path,
-      }).catch((error: unknown) => {
-        fail(error instanceof Error ? error : new Error(String(error)));
-      });
     });
+  };
+
+  const playNativeAudio = (path: string): Promise<void> => {
+    if (
+      isShuttingDown ||
+      child.killed ||
+      child.exitCode !== null ||
+      child.signalCode !== null ||
+      child.stdin.destroyed ||
+      !child.stdin.writable
+    ) {
+      return Promise.reject(new Error("Native audio playback is unavailable"));
+    }
+
+    const id = ++nextNativePlaybackId;
+
+    const completion = waitForNativePlayback(id);
+
+    sendNativePlaybackCommand(child, {
+      type: "play",
+      id,
+      path,
+    }).catch((error: unknown) => {
+      pendingNativePlayback
+        .get(id)
+        ?.reject?.(error instanceof Error ? error : new Error(String(error)));
+    });
+
+    return completion;
   };
 
   const stopNativeAudio = async (): Promise<void> => {
@@ -315,7 +459,39 @@ export const startVoiceController = async (): Promise<void> => {
     );
   };
 
+  const sendNativeStreamCommand = async (
+    command: Extract<
+      NativePlaybackCommand,
+      { type: "streamStart" | "streamChunk" }
+    >,
+    signal?: AbortSignal,
+  ): Promise<NativePlaybackEvent> => {
+    const expectedType =
+      command.type === "streamStart" ? "streamReady" : "streamChunkAccepted";
+
+    return streamAcknowledgments.sendAndWait(
+      command.id,
+      expectedType,
+      () => {
+        if (
+          isShuttingDown ||
+          child.killed ||
+          child.exitCode !== null ||
+          child.signalCode !== null ||
+          child.stdin.destroyed ||
+          !child.stdin.writable
+        )
+          throw new Error("Native audio streaming is unavailable.");
+
+        return sendNativePlaybackCommand(child, command);
+      },
+      signal,
+    );
+  };
+
   const rejectPendingNativePlayback = (error: Error): void => {
+    streamAcknowledgments.failAll(error);
+
     for (const pending of pendingNativePlayback.values()) {
       pending.reject(error);
     }
@@ -344,6 +520,15 @@ export const startVoiceController = async (): Promise<void> => {
     }
 
     if (isNativePlaybackEvent(message)) {
+      streamAcknowledgments.handleEvent(message);
+
+      if (
+        message.type === "streamReady" ||
+        message.type === "streamChunkAccepted"
+      ) {
+        return;
+      }
+
       const pending = pendingNativePlayback.get(message.id);
       if (!pending) return;
 
@@ -363,7 +548,11 @@ export const startVoiceController = async (): Promise<void> => {
 
   configureNativePlayback(
     microphoneSource === "native"
-      ? { play: playNativeAudio, stop: stopNativeAudio }
+      ? {
+          play: playNativeAudio,
+          stop: stopNativeAudio,
+          stream: playNativeStream,
+        }
       : null,
   );
 
@@ -428,7 +617,7 @@ export const startVoiceController = async (): Promise<void> => {
 
   let vadSilentFrames = 0;
   let vadVoiceDetected = false;
-  const VAD_SILENCE_FRAMES = 50;
+  const VAD_SILENCE_FRAMES = 30;
 
   const canDetectWakeWord = (): boolean => {
     return state === "IDLE" || state === "PROCESSING" || state === "SPEAKING";
@@ -612,6 +801,8 @@ export const startVoiceController = async (): Promise<void> => {
   };
 
   const processCommand = async (): Promise<void> => {
+    const processingStartedAt = performance.now();
+
     const commandSessionId = sessionId;
     const commandFile = `command-${commandSessionId}.wav`;
 
@@ -619,11 +810,36 @@ export const startVoiceController = async (): Promise<void> => {
     const requestController = new AbortController();
     activeRequestController = requestController;
 
+    let firstPlaybackReported: boolean = false;
+    const reportFirstPlaybackRequested = (): void => {
+      if (
+        firstPlaybackReported ||
+        isShuttingDown ||
+        commandSessionId !== sessionId ||
+        requestController.signal.aborted
+      )
+        return;
+
+      firstPlaybackReported = true;
+      console.log("[latency]", {
+        requestId: commandSessionId,
+        stage: "processing_to_first_playback_request",
+        durationMs: Math.round(performance.now() - processingStartedAt),
+      });
+    };
+
     try {
       const pcmBuffer = Buffer.concat(buffers.command);
       const wavBuffer = createWavBuffer(pcmBuffer);
       await writeFile(commandFile, wavBuffer);
+
+      const transcriptionStartedAt = performance.now();
       const transcription = await transcribeAudio(commandFile);
+      console.log("[latency]", {
+        requestId: commandSessionId,
+        stage: "transcription",
+        durationMs: Math.round(performance.now() - transcriptionStartedAt),
+      });
 
       const cleanedTranscription = removeWakeWord(transcription);
       if (cleanedTranscription.length === 0) {
@@ -640,12 +856,19 @@ export const startVoiceController = async (): Promise<void> => {
 
       await memoryUpdateQueue;
 
+      const classificationStartedAt = performance.now();
       const classification = await classifyIntent(
         cleanedTranscription,
         lastCommand,
         savedMemory.facts.map((fact) => fact.key),
         requestController.signal,
       );
+      console.log("[latency]", {
+        requestId: commandSessionId,
+        stage: "classification",
+        durationMs: Math.round(performance.now() - classificationStartedAt),
+      });
+
       if (commandSessionId !== sessionId) return;
       if (classification.status === "CANCELLED") return;
 
@@ -667,7 +890,7 @@ export const startVoiceController = async (): Promise<void> => {
           lastCommand = classification.command;
 
         console.log(`J.A.R.V.I.S.: ${commandResponse}`);
-        await speak(commandResponse);
+        await speak(commandResponse, reportFirstPlaybackRequested);
       } else if (classification.status === "MEMORY") {
         state = "SPEAKING";
         console.log("JARVIS is speaking...");
@@ -681,7 +904,7 @@ export const startVoiceController = async (): Promise<void> => {
         lastCommand = null;
 
         console.log(`J.A.R.V.I.S.: ${commandResponse}`);
-        await speak(commandResponse);
+        await speak(commandResponse, reportFirstPlaybackRequested);
       } else if (classification.status === "NONE") {
         if (commandSessionId === sessionId) lastCommand = null;
 
@@ -690,6 +913,12 @@ export const startVoiceController = async (): Promise<void> => {
           conversationHistory,
           () => {
             if (commandSessionId !== sessionId) return false;
+
+            console.log("[latency]", {
+              requestId: commandSessionId,
+              stage: "processing_to_first_speech_text",
+              durationMs: Math.round(performance.now() - processingStartedAt),
+            });
 
             state = "SPEAKING";
             console.log("JARVIS is speaking...");
@@ -700,6 +929,7 @@ export const startVoiceController = async (): Promise<void> => {
           },
           [...savedMemory.facts],
           requestController.signal,
+          reportFirstPlaybackRequested,
         );
 
         if (completedTurn !== null) {

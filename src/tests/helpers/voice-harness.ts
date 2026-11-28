@@ -3,6 +3,9 @@ import { EventEmitter } from "node:events";
 import { runInNewContext } from "node:vm";
 import { transformSync } from "esbuild";
 import { AudioFrameBuffer } from "../../audio/frameBuffer.js";
+import { createStreamAcknowledgmentTracker } from "../../audio/nativeStream.js";
+import { chunkPCMStream } from "../../audio/pcmStream.js";
+import { isNativePlaybackEvent, type NativePlaybackCommand, type NativePlaybackEvent } from "../../audio/microphone.js";
 import { createAudioBuffers, resetAudioBuffers } from "../../audio/audioBuffer.js";
 import { containsWakeWord, removeWakeWord } from "../../voice/wakeWord.js";
 import * as memory from "../../memory/index.js";
@@ -14,8 +17,10 @@ type ConversationCall = {
   input: string;
   signal: AbortSignal | undefined;
   onSpeaking: (() => boolean) | undefined;
+  onPlaybackRequested: (() => void) | undefined;
 };
 type Options = {
+  sendNative?: (command: NativePlaybackCommand) => Promise<void>;
   classify?: (input: string, signal?: AbortSignal) => Promise<ClassificationResult>;
   conversation?: (call: ConversationCall) => Promise<ConversationTurn | null>;
 };
@@ -41,6 +46,13 @@ export async function voiceHarness(options: Options = {}) {
   let now = 0;
   let stopCalls = 0;
   let workerShutdowns = 0;
+  let nativePlayback: {
+    play: (path: string) => Promise<void>;
+    stop: () => Promise<void>;
+    stream?: (data: AsyncIterable<Uint8Array>, signal?: AbortSignal, onPlaybackRequested?: () => void) => Promise<void>;
+  } | null = null;
+  const nativeMessages = new EventEmitter();
+  const nativeTimers = new Set<{ callback: () => void; milliseconds: number }>();
 
   class FakeProcess extends EventEmitter {
     env = { JARVIS_HISTORY_ENABLED: "false" };
@@ -65,9 +77,14 @@ export async function voiceHarness(options: Options = {}) {
   const imports: Record<string, unknown> = {
     "../audio/index.js": {
       startMicrophone: () => child,
-      isNativePlaybackEvent: () => false,
-      sendNativePlaybackCommand: async () => { throw new Error("Unexpected native playback"); },
+      isNativePlaybackEvent,
+      sendNativePlaybackCommand: async (_child: unknown, command: NativePlaybackCommand) => {
+        if (!options.sendNative) throw new Error("Unexpected native playback");
+        return options.sendNative(command);
+      },
       createAudioBuffers, resetAudioBuffers, AudioFrameBuffer,
+      createStreamAcknowledgmentTracker,
+      chunkPCMStream,
       createWavBuffer: (pcm: Buffer) => Buffer.from(pcm),
     },
     "../conversation/index.js": {
@@ -82,8 +99,9 @@ export async function voiceHarness(options: Options = {}) {
         _isCurrent: unknown,
         _facts: unknown,
         signal?: AbortSignal,
+        onPlaybackRequested?: () => void,
       ) => {
-        const call = { input, signal, onSpeaking };
+        const call = { input, signal, onSpeaking, onPlaybackRequested };
         conversations.push(call);
         return options.conversation ? options.conversation(call) : waitForAbort(signal);
       },
@@ -104,10 +122,14 @@ export async function voiceHarness(options: Options = {}) {
     },
     "./wakeWord.js": { containsWakeWord, removeWakeWord },
     "../tts/index.js": {
-      speak: async (text: string) => { spoken.push(text); return true; },
+      speak: async (text: string, onPlaybackRequested?: () => void) => {
+        spoken.push(text);
+        onPlaybackRequested?.();
+        return true;
+      },
       stopKokoroPlayback: () => { stopCalls++; },
       shutdownKokoroWorker: async () => { workerShutdowns++; },
-      configureNativePlayback: () => {},
+      configureNativePlayback: (playback: typeof nativePlayback) => { nativePlayback = playback; },
     },
     "../commands/index.js": {
       classifyIntent: async (input: string, _last: unknown, _keys: unknown, signal?: AbortSignal) => {
@@ -124,8 +146,9 @@ export async function voiceHarness(options: Options = {}) {
       VADEvent: { VOICE: "VOICE", SILENCE: "SILENCE" },
       __esModule: true,
     },
-    "node:readline": { createInterface: () => new EventEmitter() },
+    "node:readline": { createInterface: () => nativeMessages },
     "node:path": { resolve: (path: string) => `/synthetic/${path}` },
+    "node:perf_hooks": { performance: { now: () => now } },
     "../memory/index.js": {
       ...memory,
       loadMemoryFile: async () => ({ version: 1, facts: [] }),
@@ -142,7 +165,7 @@ export async function voiceHarness(options: Options = {}) {
       if (!(name in imports)) throw new Error("Unexpected controller test import");
       return imports[name];
     },
-    Buffer, AbortController,
+    Buffer, AbortController, DOMException,
     Date: class extends Date { static override now() { return now; } },
     process: fakeProcess,
     console: {
@@ -152,8 +175,13 @@ export async function voiceHarness(options: Options = {}) {
     },
     setInterval: (callback: () => void) => { intervals.push(callback); return callback; },
     clearInterval: (handle: unknown) => { clearedIntervals.add(handle); },
-    setTimeout: () => { throw new Error("Unexpected native timeout"); },
-    clearTimeout: () => {},
+    setTimeout: (callback: () => void, milliseconds: number) => {
+      if (!options.sendNative) throw new Error("Unexpected native timeout");
+      const timer = { callback, milliseconds };
+      nativeTimers.add(timer);
+      return timer;
+    },
+    clearTimeout: (timer: { callback: () => void; milliseconds: number }) => { nativeTimers.delete(timer); },
   });
   const { startVoiceController } = moduleObject.exports as { startVoiceController: () => Promise<void> };
   await startVoiceController();
@@ -167,7 +195,7 @@ export async function voiceHarness(options: Options = {}) {
   }
   async function finishCommand(transcript: string) {
     commandTranscripts.push(transcript);
-    child.stdout.emit("data", Buffer.alloc(960 * 50));
+    child.stdout.emit("data", Buffer.alloc(960 * 30));
     await flushVoiceTasks();
   }
   async function startCommand(text: string) {
@@ -185,5 +213,10 @@ export async function voiceHarness(options: Options = {}) {
     checkWake, finishCommand, startCommand, shutdown,
     stopCalls: () => stopCalls,
     workerShutdowns: () => workerShutdowns,
+    advanceTime: (milliseconds: number) => { now += milliseconds; },
+    nativePlayback: () => nativePlayback,
+    emitNative: (event: NativePlaybackEvent) => nativeMessages.emit("line", JSON.stringify(event)),
+    nativeTimers,
+    nativeChildKilled: () => child.killed,
   };
 }

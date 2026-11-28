@@ -1,11 +1,17 @@
 import OpenAI from "openai";
-import { speak } from "../tts/index.js";
+import { speak, speakStream, streamSpeechSentences } from "../tts/index.js";
 import {
   type ConversationTurn,
   MAX_CONTEXT_TURNS,
   MAX_CONTEXT_CHARACTERS,
 } from "./index.js";
 import { buildMemoryContext, type MemoryFact } from "../memory/index.js";
+import {
+  readResponseDeltas,
+  type StreamingResponseState,
+} from "./streamResponse.js";
+import { type ResponseStreamEvent } from "openai/resources/responses/responses";
+import { performance } from "node:perf_hooks";
 
 type Message = {
   role: "user" | "assistant" | "system";
@@ -19,6 +25,7 @@ export const processMessage = async (
   isSessionCurrent?: () => boolean,
   memoryFacts: MemoryFact[] = [],
   signal?: AbortSignal,
+  onPlaybackRequested?: () => void,
 ): Promise<ConversationTurn | null> => {
   if (signal?.aborted) return null;
 
@@ -56,6 +63,69 @@ export const processMessage = async (
   requestMessages.push({ role: "user", content: userInput });
 
   let responseText: string;
+  const responseState: StreamingResponseState = { text: "", completed: false };
+  let streamError: unknown = undefined;
+  let responseAlreadySpoken: boolean = false;
+  let playbackRequested: boolean = false;
+
+  const reportPlaybackRequested = (): void => {
+    playbackRequested = true;
+    onPlaybackRequested?.();
+  };
+
+  const trackResponseDeltas = async function* (
+    events: AsyncIterable<ResponseStreamEvent>,
+  ) {
+    let firstDeltaReported: boolean = false;
+
+    try {
+      for await (const delta of readResponseDeltas(
+        events,
+        responseState,
+        signal,
+      )) {
+        if (!firstDeltaReported && delta.length > 0) {
+          firstDeltaReported = true;
+          console.log("[generation-latency]", {
+            stage: "request_to_first_text_delta",
+            durationMs: Math.round(performance.now() - generationStartedAt),
+          });
+        }
+
+        yield delta;
+      }
+
+      if (
+        responseState.completed &&
+        !signal?.aborted &&
+        isSessionCurrent?.() !== false
+      ) {
+        console.log(`J.A.R.V.I.S.: ${responseState.text}`);
+      }
+    } catch (error) {
+      streamError = error;
+      throw error;
+    }
+  };
+
+  const prepareSpeechSentences = async function* (
+    deltas: AsyncIterable<string>,
+  ) {
+    let speakingStarted: boolean = false;
+
+    for await (const sentence of streamSpeechSentences(deltas, signal)) {
+      if (signal?.aborted || isSessionCurrent?.() === false) return;
+
+      if (!speakingStarted) {
+        if (onSpeaking?.() === false) return;
+        speakingStarted = true;
+      }
+
+      yield sentence;
+    }
+  };
+
+  const generationStartedAt = performance.now();
 
   try {
     const openai = new OpenAI({
@@ -69,16 +139,32 @@ export const processMessage = async (
         model: "gpt-6.1-terra",
         input: requestMessages,
         store: false,
+        stream: true,
+        reasoning: { effort: "low" },
       },
       { signal },
     );
 
-    if (response.status !== "completed")
-      throw new Error("OpenAI did not complete the request.");
+    try {
+      const deltas = trackResponseDeltas(response);
+      const streamSpeech = await speakStream(
+        prepareSpeechSentences(deltas),
+        reportPlaybackRequested,
+        signal,
+      );
+      if (streamError !== undefined) throw streamError;
+      if (!streamSpeech) return null;
+      if (!responseState.completed) return null;
 
-    responseText = response.output_text;
+      responseText = responseState.text;
+      responseAlreadySpoken = true;
+    } finally {
+      response.controller.abort();
+    }
   } catch (error) {
     if (signal?.aborted) return null;
+
+    if (playbackRequested) return null;
 
     if (isSessionCurrent?.() === false) return null;
 
@@ -142,10 +228,14 @@ export const processMessage = async (
       "The AI provider returned an empty response. Please try again.",
     );
 
-  if (onSpeaking?.() === false) return null;
+  let speechResult: boolean = true;
 
-  console.log(`J.A.R.V.I.S.: ${responseText}`);
-  const speechResult = await speak(responseText);
+  if (!responseAlreadySpoken) {
+    if (onSpeaking?.() === false) return null;
+
+    console.log(`J.A.R.V.I.S.: ${responseText}`);
+    speechResult = await speak(responseText, onPlaybackRequested);
+  }
 
   if (!speechResult || isSessionCurrent?.() === false || signal?.aborted)
     return null;

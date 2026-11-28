@@ -76,6 +76,86 @@ func loadSpeechSamples(from path: String) throws -> [Float] {
     throw audioError("Speech conversion did not finish")
 }
 
+final class PlaybackPCMStreamConverter {
+    private let converter: AVAudioConverter
+    private let input: AVAudioPCMBuffer
+    private let output: AVAudioPCMBuffer
+    private var ended = false
+
+    init() throws {
+        guard let source = AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                                         sampleRate: 24000, channels: 1, interleaved: false),
+              let target = AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                                         sampleRate: 44100, channels: 1, interleaved: false),
+              let converter = AVAudioConverter(from: source, to: target),
+              let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 2048),
+              let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 4096) else {
+            throw audioError("Could not initialize streaming playback conversion")
+        }
+        self.converter = converter
+        self.input = input
+        self.output = output
+    }
+
+    func append(_ pcm: Data) throws -> [Float] {
+        guard !ended else { throw audioError("Playback PCM stream has already ended") }
+        guard !pcm.isEmpty, pcm.count <= 4096, pcm.count.isMultiple(of: 2) else {
+            throw audioError("Playback PCM packets must contain 2 to 4096 bytes of complete Int16 samples")
+        }
+        input.frameLength = AVAudioFrameCount(pcm.count / 2)
+        let samples = input.floatChannelData![0]
+        // Decode bytes explicitly; incoming Data need not be Int16-aligned.
+        pcm.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            for index in 0..<Int(input.frameLength) {
+                let bits = UInt16(bytes[index * 2]) | (UInt16(bytes[index * 2 + 1]) << 8)
+                samples[index] = Float(Int16(bitPattern: bits)) / 32768
+            }
+        }
+        return try convert(finishing: false)
+    }
+
+    func finish() throws -> [Float] {
+        guard !ended else { throw audioError("Playback PCM stream has already ended") }
+        ended = true
+        return try convert(finishing: true)
+    }
+
+    private func convert(finishing: Bool) throws -> [Float] {
+        var supplied = false
+        var result: [Float] = []
+        for _ in 0..<8 {
+            var conversionError: NSError?
+            output.frameLength = 0
+            let status = converter.convert(to: output, error: &conversionError) { _, state in
+                if finishing {
+                    state.pointee = .endOfStream
+                    return nil
+                }
+                guard !supplied else {
+                    state.pointee = .noDataNow
+                    return nil
+                }
+                supplied = true
+                state.pointee = .haveData
+                return self.input
+            }
+            if conversionError != nil || status == .error {
+                throw audioError("Streaming playback PCM conversion failed")
+            }
+            let samples = output.floatChannelData![0]
+            for index in 0..<Int(output.frameLength) {
+                guard samples[index].isFinite else {
+                    throw audioError("Streaming playback conversion produced invalid samples")
+                }
+                result.append(max(-1, min(1, samples[index])))
+            }
+            if finishing && status == .endOfStream { return result }
+            if !finishing && status == .inputRanDry && supplied { return result }
+        }
+        throw audioError("Streaming playback conversion did not make bounded progress")
+    }
+}
+
 func saveMicrophoneRecording(
     context: AudioCaptureContext,
     to path: String
@@ -326,6 +406,10 @@ final class AudioCaptureContext: @unchecked Sendable {
     var playbackRequestID: UInt64 = 0
     var playbackSampleCount = 0
     var nativePlaybackIndex = 0
+    var playbackIsStreaming = false
+    let playbackStreamWritePosition = Atomic<Int>(0)
+    let playbackStreamReadPosition = Atomic<Int>(0)
+    let playbackStreamInputEnded = Atomic<Bool>(false)
 
     let speechSamples: [Float]
     var speechPlaybackIndex: Int = 0
@@ -539,6 +623,51 @@ func microphoneCallback(
     return renderStatus
 }
 
+// One producer (the command receiver) and one consumer (the audio callback).
+// Keep one slot empty so equal positions always mean an empty buffer.
+func enqueuePlaybackStreamSamples(context: AudioCaptureContext,
+                                  samples: UnsafeBufferPointer<Float>) -> Bool {
+    let capacity = context.playbackCapacity
+    let write = context.playbackStreamWritePosition.load(ordering: .relaxed)
+    let read = context.playbackStreamReadPosition.load(ordering: .acquiring)
+    let available = (read - write - 1 + capacity) % capacity
+    guard samples.count <= available else { return false }
+    guard !samples.isEmpty else { return true }
+    let first = min(samples.count, capacity - write)
+    context.playbackBuffer.advanced(by: write).update(from: samples.baseAddress!, count: first)
+    if first < samples.count {
+        context.playbackBuffer.update(from: samples.baseAddress!.advanced(by: first),
+                                      count: samples.count - first)
+    }
+    // Publish samples only after both copies have finished.
+    context.playbackStreamWritePosition.store((write + samples.count) % capacity,
+                                              ordering: .releasing)
+    return true
+}
+
+func renderPlaybackStream(context: AudioCaptureContext,
+                          into output: UnsafeMutablePointer<Float>, frames: Int) {
+    let capacity = context.playbackCapacity
+    let read = context.playbackStreamReadPosition.load(ordering: .relaxed)
+    let write = context.playbackStreamWritePosition.load(ordering: .acquiring)
+    let count = min(frames, (write - read + capacity) % capacity)
+    let first = min(count, capacity - read)
+    if first > 0 {
+        output.update(from: context.playbackBuffer.advanced(by: read), count: first)
+    }
+    if first < count {
+        output.advanced(by: first).update(from: context.playbackBuffer, count: count - first)
+    }
+    let nextRead = (read + count) % capacity
+    context.playbackStreamReadPosition.store(nextRead, ordering: .releasing)
+    // Empty while input is open means temporary starvation, not completion.
+    // Reload write after acquiring the end flag to observe the final publication.
+    if context.playbackStreamInputEnded.load(ordering: .acquiring),
+       nextRead == context.playbackStreamWritePosition.load(ordering: .acquiring) {
+        context.playbackState.store(2, ordering: .releasing)
+    }
+}
+
 func renderNativePlayback(context: AudioCaptureContext,
                           into output: UnsafeMutablePointer<Float>, frames: Int) {
     output.update(repeating: 0, count: frames)
@@ -546,6 +675,10 @@ func renderNativePlayback(context: AudioCaptureContext,
     if context.playbackStopID.load(ordering: .acquiring) == context.playbackRequestID {
         context.nativePlaybackIndex = 0
         context.playbackState.store(3, ordering: .releasing)
+        return
+    }
+    if context.playbackIsStreaming {
+        renderPlaybackStream(context: context, into: output, frames: frames)
         return
     }
     let count = min(frames, context.playbackSampleCount - context.nativePlaybackIndex)
@@ -802,6 +935,11 @@ final class NativePlaybackReceiver: @unchecked Sendable {
     var discardingLine = false
     var activeID: UInt64?
     var latestID: UInt64 = 0
+    var streamConverter: PlaybackPCMStreamConverter?
+    var pendingStreamSamples: [Float]?
+    var pendingStreamIsEnd = false
+    var streamEnding = false
+    var streamInputBytes = 0
 
     init(context: AudioCaptureContext, emit: @escaping ([String: Any]) -> Void) {
         self.context = context
@@ -816,11 +954,117 @@ final class NativePlaybackReceiver: @unchecked Sendable {
 
     func collectCompletion() {
         guard let id = activeID else { return }
+        flushStreamPacket()
         let state = context.playbackState.load(ordering: .acquiring)
         guard state == 2 || state == 3 else { return }
         activeID = nil
+        streamConverter = nil
+        pendingStreamSamples = nil
+        streamEnding = false
+        streamInputBytes = 0
         context.playbackState.store(0, ordering: .releasing)
         report(state == 2 ? "playbackFinished" : "playbackStopped", id: id)
+    }
+
+    func failStream(_ message: String, id: UInt64) {
+        context.playbackStopID.store(id, ordering: .releasing)
+        streamConverter = nil
+        pendingStreamSamples = nil
+        streamEnding = true
+        report("playbackError", id: id, message: message)
+    }
+
+    // Hold at most one converted packet when the ring is full. Do not block the
+    // receiver: it must continue polling for STOP while the speaker makes room.
+    func flushStreamPacket() {
+        guard let id = activeID, let samples = pendingStreamSamples,
+              context.playbackState.load(ordering: .acquiring) == 1,
+              context.playbackStopID.load(ordering: .acquiring) != id else { return }
+        let accepted = samples.withUnsafeBufferPointer {
+            enqueuePlaybackStreamSamples(context: context, samples: $0)
+        }
+        guard accepted else { return }
+        pendingStreamSamples = nil
+        if pendingStreamIsEnd {
+            context.playbackStreamInputEnded.store(true, ordering: .releasing)
+        } else {
+            report("streamChunkAccepted", id: id)
+        }
+    }
+
+    func handleStreamCommand(_ type: String, id: UInt64, value: [String: Any]) {
+        if type == "streamStart" {
+            guard id > latestID else {
+                diagnostic("Ignoring reused native playback ID \(id)")
+                return
+            }
+            latestID = id
+            guard activeID == nil else {
+                report("playbackError", id: id, message: "Native playback is busy")
+                return
+            }
+            guard let rate = value["sampleRate"] as? NSNumber,
+                  CFGetTypeID(rate) != CFBooleanGetTypeID(), rate.doubleValue == 24000 else {
+                report("playbackError", id: id, message: "Streaming playback requires 24000 Hz mono Int16 LE PCM")
+                return
+            }
+            do {
+                streamConverter = try PlaybackPCMStreamConverter()
+            } catch {
+                report("playbackError", id: id, message: "Could not initialize streaming playback conversion")
+                return
+            }
+            pendingStreamSamples = nil
+            pendingStreamIsEnd = false
+            streamEnding = false
+            streamInputBytes = 0
+            context.playbackRequestID = id
+            context.playbackIsStreaming = true
+            context.nativePlaybackIndex = 0
+            context.playbackStreamReadPosition.store(0, ordering: .relaxed)
+            context.playbackStreamWritePosition.store(0, ordering: .relaxed)
+            context.playbackStreamInputEnded.store(false, ordering: .relaxed)
+            context.playbackStopID.store(0, ordering: .relaxed)
+            activeID = id
+            context.playbackState.store(1, ordering: .releasing)
+            emit(["type": "streamReady", "id": id, "maxChunkBytes": 4096])
+            return
+        }
+        guard activeID == id, context.playbackIsStreaming,
+              let converter = streamConverter, !streamEnding,
+              context.playbackStopID.load(ordering: .acquiring) != id else {
+            report("playbackError", id: id, message: "No open playback stream for this ID")
+            return
+        }
+        guard pendingStreamSamples == nil else {
+            failStream("Wait for streamChunkAccepted before sending another packet or ending input", id: id)
+            return
+        }
+        do {
+            if type == "streamChunk" {
+                guard let encoded = value["pcmBase64"] as? String,
+                      encoded.utf8.count <= 5464,
+                      let pcm = Data(base64Encoded: encoded),
+                      !pcm.isEmpty, pcm.count <= 4096, pcm.count.isMultiple(of: 2) else {
+                    failStream("Invalid streaming PCM packet", id: id)
+                    return
+                }
+                pendingStreamSamples = try converter.append(pcm)
+                streamInputBytes += pcm.count
+                pendingStreamIsEnd = false
+            } else {
+                guard streamInputBytes > 0 else {
+                    failStream("Playback PCM stream contains no audio", id: id)
+                    return
+                }
+                pendingStreamSamples = try converter.finish()
+                pendingStreamIsEnd = true
+                streamEnding = true
+            }
+            flushStreamPacket()
+        } catch {
+            failStream("Streaming playback PCM conversion failed", id: id)
+        }
     }
 
     func receive(_ bytes: Data) {
@@ -852,6 +1096,10 @@ final class NativePlaybackReceiver: @unchecked Sendable {
             return
         }
         let id = number.uint64Value
+        if type == "streamStart" || type == "streamChunk" || type == "streamEnd" {
+            handleStreamCommand(type, id: id, value: value)
+            return
+        }
         if type == "stop" {
             if activeID == id {
                 context.playbackStopID.store(id, ordering: .releasing)
@@ -882,6 +1130,7 @@ final class NativePlaybackReceiver: @unchecked Sendable {
                 context.playbackBuffer.update(from: $0.baseAddress!, count: $0.count)
             }
             context.playbackRequestID = id
+            context.playbackIsStreaming = false
             context.playbackSampleCount = samples.count
             context.playbackStopID.store(0, ordering: .relaxed)
             activeID = id
@@ -1046,7 +1295,218 @@ func runAudio(recordingTest: Bool) throws {
     }
 }
 
+func testPlaybackStreamBuffer() {
+    let context = AudioCaptureContext(audioUnit: nil, speechSamples: [])
+    context.playbackIsStreaming = true
+    context.playbackRequestID = 1
+    context.playbackState.store(1, ordering: .releasing)
+    let output = UnsafeMutablePointer<Float>.allocate(capacity: 8)
+    output.initialize(repeating: 0, count: 8)
+    defer { output.deinitialize(count: 8); output.deallocate() }
+
+    renderNativePlayback(context: context, into: output, frames: 8)
+    precondition(UnsafeBufferPointer(start: output, count: 8).allSatisfy { $0 == 0 })
+    precondition(context.playbackState.load(ordering: .acquiring) == 1,
+                 "An open stream must remain active while waiting for audio")
+
+    let nearEnd = context.playbackCapacity - 3
+    context.playbackStreamReadPosition.store(nearEnd, ordering: .relaxed)
+    context.playbackStreamWritePosition.store(nearEnd, ordering: .relaxed)
+    let samples: [Float] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+    precondition(samples.withUnsafeBufferPointer {
+        enqueuePlaybackStreamSamples(context: context, samples: $0)
+    })
+    renderNativePlayback(context: context, into: output, frames: 4)
+    precondition(Array(UnsafeBufferPointer(start: output, count: 4)) == Array(samples.prefix(4)),
+                 "Circular playback must preserve samples across wraparound")
+    context.playbackStreamInputEnded.store(true, ordering: .releasing)
+    renderNativePlayback(context: context, into: output, frames: 8)
+    precondition(Array(UnsafeBufferPointer(start: output, count: 2)) == Array(samples.suffix(2)))
+    precondition(UnsafeBufferPointer(start: output.advanced(by: 2), count: 6).allSatisfy { $0 == 0 },
+                 "The unfilled output tail must remain silent")
+    precondition(context.playbackState.load(ordering: .acquiring) == 2,
+                 "Completion requires both ended input and a drained buffer")
+
+    context.playbackStreamReadPosition.store(0, ordering: .relaxed)
+    context.playbackStreamWritePosition.store(context.playbackCapacity - 1, ordering: .relaxed)
+    precondition(!samples.withUnsafeBufferPointer {
+        enqueuePlaybackStreamSamples(context: context, samples: $0)
+    }, "A full buffer must reject a packet without overwriting unread audio")
+    precondition(context.playbackStreamWritePosition.load(ordering: .relaxed) == context.playbackCapacity - 1)
+
+    context.playbackState.store(1, ordering: .releasing)
+    context.playbackStopID.store(1, ordering: .releasing)
+    renderNativePlayback(context: context, into: output, frames: 8)
+    precondition(context.playbackState.load(ordering: .acquiring) == 3)
+    precondition(UnsafeBufferPointer(start: output, count: 8).allSatisfy { $0 == 0 },
+                 "Stopping a stream must immediately silence the output")
+    diagnostic("Streaming playback buffer self-test passed: wraparound, starvation, end/drain, capacity, and stop.")
+}
+
+func testPlaybackPCMStreamConverter() throws {
+    var pcm = Data()
+    for index in 0..<24000 {
+        let sample = Int16(sin(Double(index) * 2 * .pi * 440 / 24000) * 16000)
+        let bits = UInt16(bitPattern: sample)
+        pcm.append(UInt8(truncatingIfNeeded: bits))
+        pcm.append(UInt8(truncatingIfNeeded: bits >> 8))
+    }
+    func converted(packetSizes: [Int]) throws -> [Float] {
+        let converter = try PlaybackPCMStreamConverter()
+        var samples: [Float] = []
+        var offset = 0
+        var packet = 0
+        while offset < pcm.count {
+            let count = min(packetSizes[packet % packetSizes.count], pcm.count - offset)
+            samples += try converter.append(pcm.subdata(in: offset..<(offset + count)))
+            offset += count
+            packet += 1
+        }
+        precondition(!samples.isEmpty, "Playback conversion must emit audio before stream end")
+        samples += try converter.finish()
+        do {
+            _ = try converter.append(Data([0, 0]))
+            preconditionFailure("An ended converter must reject further packets")
+        } catch { }
+        return samples
+    }
+    let regular = try converted(packetSizes: [4096])
+    let split = try converted(packetSizes: [2, 14, 4096, 66, 1024])
+    precondition(abs(regular.count - 44100) < 32, "Resampling must preserve one-second duration")
+    precondition(regular.count == split.count, "Network packet sizes must not change duration")
+    precondition(zip(regular, split).allSatisfy { abs($0 - $1) < 0.000001 },
+                 "Packet boundaries must not reset the resampling filter")
+    let crossings = zip(regular, regular.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
+    precondition(abs(crossings - 440) <= 2, "Resampling must preserve pitch")
+    precondition(regular.allSatisfy { $0.isFinite && abs($0) <= 1 })
+    for invalid in [Data(), Data([0]), Data(repeating: 0, count: 4098)] {
+        let converter = try PlaybackPCMStreamConverter()
+        do {
+            _ = try converter.append(invalid)
+            preconditionFailure("Invalid PCM packet must be rejected")
+        } catch { }
+    }
+    diagnostic("Streaming playback converter self-test passed: early output, packet continuity, duration, pitch, and input validation.")
+}
+
+func testStreamingPlaybackProtocol() throws {
+    let context = AudioCaptureContext(audioUnit: nil, speechSamples: [])
+    var events: [[String: Any]] = []
+    let receiver = NativePlaybackReceiver(context: context) { events.append($0) }
+    func send(_ type: String, _ id: Int, fields: [String: Any] = [:]) throws {
+        var command = fields
+        command["type"] = type
+        command["id"] = id
+        var line = try JSONSerialization.data(withJSONObject: command)
+        line.append(10)
+        receiver.receive(line)
+    }
+    func count(_ type: String, _ id: Int) -> Int {
+        events.filter { $0["type"] as? String == type && ($0["id"] as? NSNumber)?.intValue == id }.count
+    }
+    let output = UnsafeMutablePointer<Float>.allocate(capacity: 128)
+    output.initialize(repeating: 0, count: 128)
+    defer { output.deinitialize(count: 128); output.deallocate() }
+    func render() { renderNativePlayback(context: context, into: output, frames: 128) }
+    var pcm = Data()
+    for index in 0..<2048 {
+        let bits = UInt16(bitPattern: Int16(sin(Double(index) * 2 * .pi * 440 / 24000) * 16000))
+        pcm.append(UInt8(truncatingIfNeeded: bits))
+        pcm.append(UInt8(truncatingIfNeeded: bits >> 8))
+    }
+    let referenceConverter = try PlaybackPCMStreamConverter()
+    var reference = try referenceConverter.append(pcm)
+    reference += try referenceConverter.finish()
+
+    try send("streamStart", 1, fields: ["sampleRate": 24000])
+    precondition(count("streamReady", 1) == 1)
+    precondition(events.last?["maxChunkBytes"] as? Int == 4096)
+    render()
+    precondition(context.playbackState.load(ordering: .acquiring) == 1)
+    try send("streamChunk", 1, fields: ["pcmBase64": pcm.base64EncodedString()])
+    precondition(count("streamChunkAccepted", 1) == 1)
+    precondition(count("playbackFinished", 1) == 0)
+    var rendered: [Float] = []
+    render()
+    rendered += UnsafeBufferPointer(start: output, count: 128)
+    precondition(rendered.contains { abs($0) > 0.05 }, "Audio must play before streamEnd")
+    try send("streamEnd", 1)
+    for _ in 0..<100 {
+        render()
+        rendered += UnsafeBufferPointer(start: output, count: 128)
+        if context.playbackState.load(ordering: .acquiring) == 2 { break }
+    }
+    precondition(Array(rendered.prefix(reference.count)) == reference,
+                 "Receiver must preserve converted PCM samples and final filter tail")
+    receiver.collectCompletion()
+    precondition(count("playbackFinished", 1) == 1)
+    receiver.collectCompletion()
+    precondition(count("playbackFinished", 1) == 1)
+
+    try send("streamStart", 2, fields: ["sampleRate": 24000])
+    try send("stop", 1)
+    render()
+    precondition(context.playbackState.load(ordering: .acquiring) == 1,
+                 "A stale stop must not stop a newer stream")
+    try send("streamChunk", 1, fields: ["pcmBase64": pcm.base64EncodedString()])
+    precondition(count("playbackError", 1) == 1)
+    try send("streamStart", 3, fields: ["sampleRate": 24000])
+    precondition(count("playbackError", 3) == 1, "A concurrent start must be rejected")
+    try send("stop", 2)
+    render()
+    receiver.collectCompletion()
+    precondition(count("playbackStopped", 2) == 1)
+
+    for (index, invalid) in ["not base64!", "", Data([0]).base64EncodedString(),
+                             Data(repeating: 0, count: 4098).base64EncodedString()].enumerated() {
+        let id = index + 4
+        try send("streamStart", id, fields: ["sampleRate": 24000])
+        try send("streamChunk", id, fields: ["pcmBase64": invalid])
+        precondition(count("playbackError", id) == 1)
+        precondition(count("streamChunkAccepted", id) == 0)
+        render()
+        receiver.collectCompletion()
+    }
+    try send("streamStart", 8, fields: ["sampleRate": true])
+    precondition(count("playbackError", 8) == 1)
+    try send("streamStart", 9, fields: ["sampleRate": 24000])
+    try send("streamEnd", 9)
+    precondition(count("playbackError", 9) == 1, "An empty stream must be rejected")
+    render()
+    receiver.collectCompletion()
+
+    try send("streamStart", 10, fields: ["sampleRate": 24000])
+    context.playbackStreamWritePosition.store(context.playbackCapacity - 1, ordering: .releasing)
+    try send("streamChunk", 10, fields: ["pcmBase64": pcm.base64EncodedString()])
+    precondition(count("streamChunkAccepted", 10) == 0,
+                 "A full ring must delay acknowledgment")
+    precondition(receiver.pendingStreamSamples != nil)
+    for _ in 0..<40 { render() }
+    receiver.collectCompletion()
+    precondition(count("streamChunkAccepted", 10) == 1,
+                 "Acknowledgment must resume when the speaker frees space")
+    try send("stop", 10)
+    render()
+    receiver.collectCompletion()
+
+    try send("streamStart", 11, fields: ["sampleRate": 24000])
+    context.playbackStreamWritePosition.store(context.playbackCapacity - 1, ordering: .releasing)
+    try send("streamChunk", 11, fields: ["pcmBase64": pcm.base64EncodedString()])
+    try send("stop", 11)
+    render()
+    receiver.collectCompletion()
+    precondition(count("playbackStopped", 11) == 1,
+                 "A full buffer must not block STOP handling")
+    precondition(count("streamChunkAccepted", 11) == 0,
+                 "A stopped packet must never be acknowledged later")
+    precondition(receiver.pendingStreamSamples == nil)
+    diagnostic("Streaming playback protocol self-test passed: early audio, acknowledgments, drain, validation, backpressure, busy/stale IDs, and stop.")
+}
+
 func testNativePlayback() throws {
+    testPlaybackStreamBuffer()
+    try testPlaybackPCMStreamConverter()
+    try testStreamingPlaybackProtocol()
     let url = FileManager.default.temporaryDirectory
         .appendingPathComponent("jarvis-playback-\(UUID().uuidString).wav")
     defer { try? FileManager.default.removeItem(at: url) }
