@@ -1,10 +1,9 @@
-import { SerialPort } from "serialport";
 import { createInterface } from "node:readline/promises";
-
-const port = new SerialPort({
-  path: "/dev/cu.usbmodem11401",
-  baudRate: 9600,
-});
+import {
+  setLed,
+  shutdownArduino,
+  displayLcdResponse,
+} from "../hardware/arduino.js";
 
 const rl = createInterface({
   input: process.stdin,
@@ -12,36 +11,27 @@ const rl = createInterface({
 });
 
 const main = async (): Promise<void> => {
-  await new Promise<void>((resolve, reject) => {
-    if (port.isOpen) return resolve();
-
-    port.once("open", resolve);
-    port.once("error", reject);
-  });
-
-  console.log("Arduino connected!");
-
-  await new Promise((resolve) => setTimeout(resolve, 2000));
-
   while (true) {
-    const input = (await rl.question("Command (ON/OFF/exit): "))
+    const input = (await rl.question("Command (ON/OFF/exit/LCD): "))
       .trim()
       .toUpperCase();
 
     if (input === "EXIT") break;
     if (input === "ON" || input === "OFF") {
-      port.write(`${input}\n`);
+      await setLed(input);
+    } else if (input === "LCD") {
+      await displayLcdResponse("Your MacBook battery is currently at 85%.");
     } else {
       console.log("Invalid command");
     }
   }
 
   rl.close();
-  port.close();
+  await shutdownArduino();
 };
 
-main().catch((error) => {
+main().catch(async (error) => {
   console.error("Serial communication error:", error);
   rl.close();
-  if (port.isOpen) port.close();
+  await shutdownArduino();
 });

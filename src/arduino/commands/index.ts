@@ -1,5 +1,3 @@
-import { type LocalCommand } from "./router.js";
-import { executeLocalCommand } from "./executor.js";
-import { classifyIntent } from "./classifier.js";
-
-export { type LocalCommand, executeLocalCommand, classifyIntent };
+export { type LocalCommand } from "./router.js";
+export { executeLocalCommand } from "./executor.js";
+export { classifyIntent } from "./classifier.js";

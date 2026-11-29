@@ -68,4 +68,72 @@ export const displayJarvisState = async (
   });
 };
 
+export const displayLcdFrame = async (top: string, bottom: string) => {
+  const modifiedTop = top.slice(0, 16).padEnd(16, " ");
+  const modifiedBottom = bottom.slice(0, 16).padEnd(16, " ");
+
+  await connection();
+
+  await new Promise<void>((resolve, reject) => {
+    port.write(
+      `LCD_FRAME:${modifiedTop}${modifiedBottom}\n`,
+      "utf8",
+      (error) => {
+        error ? reject(error) : resolve();
+      },
+    );
+  });
+};
+
+export const wrapLcdText = (text: string): string[] => {
+  const lines: string[] = [];
+  let currentLine: string = "";
+
+  if (!text.trim().length) return [];
+  const words: string[] = text.trim().split(/\s+/);
+
+  for (let word of words) {
+    if (word.length > 16) {
+      if (currentLine.length) lines.push(currentLine);
+      currentLine = "";
+    }
+
+    while (word.length > 16) {
+      lines.push(word.slice(0, 16));
+      word = word.slice(16);
+    }
+
+    const candidate: string = !currentLine.length
+      ? word
+      : `${currentLine} ${word}`;
+
+    if (candidate.length <= 16) currentLine = candidate;
+    else {
+      lines.push(currentLine);
+      currentLine = word;
+    }
+  }
+
+  if (currentLine.length) lines.push(currentLine);
+
+  return lines;
+};
+
+export const displayLcdResponse = async (
+  text: string,
+  signal?: AbortSignal,
+): Promise<void> => {
+  if (signal?.aborted) return;
+
+  const lines = wrapLcdText(text);
+  if (!lines.length) return;
+
+  for (let i = 0; i < Math.max(1, lines.length - 1); ++i) {
+    if (signal?.aborted) return;
+
+    await displayLcdFrame(lines[i] ?? "", lines[i + 1] ?? "");
+    await new Promise<void>((resolve) => setTimeout(resolve, 1200));
+  }
+};
+
 port.on("error", (error) => console.error(error));

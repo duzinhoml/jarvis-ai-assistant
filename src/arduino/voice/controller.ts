@@ -14,12 +14,12 @@ import {
 } from "../../audio/index.js";
 import {
   loadConversationHistory,
-  processMessage,
   saveConversationHistory,
   systemPrompt,
   type ConversationHistoryFile,
   selectRecentTurns,
 } from "../../conversation/index.js";
+import { processMessage } from "../conversation/ai.js";
 import { writeFile, unlink } from "node:fs/promises";
 import { transcribeAudio } from "../../stt/transcription.js";
 import { containsWakeWord, removeWakeWord } from "../../voice/wakeWord.js";
@@ -49,6 +49,7 @@ import {
 } from "../../memory/index.js";
 import { performance } from "node:perf_hooks";
 import { shutdownArduino, displayJarvisState } from "../hardware/arduino.js";
+import { speakSynced } from "../hardware/syncedSpeech.js";
 
 export const startVoiceController = async (): Promise<void> => {
   // Loading Conversation History
@@ -903,7 +904,11 @@ export const startVoiceController = async (): Promise<void> => {
           lastCommand = classification.command;
 
         console.log(`J.A.R.V.I.S.: ${commandResponse}`);
-        await speak(commandResponse, reportFirstPlaybackRequested);
+        await speakSynced(
+          commandResponse,
+          reportFirstPlaybackRequested,
+          requestController.signal,
+        );
       } else if (classification.status === "MEMORY") {
         state = "SPEAKING";
         displayJarvisState("SPEAKING").catch((error) =>

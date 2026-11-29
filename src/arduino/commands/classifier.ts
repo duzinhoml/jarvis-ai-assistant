@@ -612,6 +612,7 @@ export const classifyIntent = async (
           model: "gpt-6.1-terra",
           input: classificationPrompt,
           store: false,
+          reasoning: { effort: "low" },
         },
         { signal },
       );
