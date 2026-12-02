@@ -17,7 +17,7 @@ type Stage = typeof stages[number];
 
 function run(stage: Stage, harness: Harness, signal?: AbortSignal, history: Message[] = []) {
   return stage === "classification"
-    ? harness.classifyIntent("What time is it?", null, [], signal)
+    ? harness.classifyIntent("Could you tell me the current time?", null, [], signal)
     : harness.processMessage("Explain closures", history, () => true, () => true, [], signal);
 }
 

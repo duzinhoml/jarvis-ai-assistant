@@ -3,6 +3,7 @@ import { runInNewContext } from "node:vm";
 import { transformSync } from "esbuild";
 import { performance } from "node:perf_hooks";
 import { isValidLocalCommand } from "../../commands/router.js";
+import { matchDirectCommand } from "../../commands/direct.js";
 import { buildMemoryContext, isMemoryCommand } from "../../memory/index.js";
 import { readResponseDeltas } from "../../conversation/streamResponse.js";
 import { streamSpeechSentences } from "../../tts/streamText.js";
@@ -93,6 +94,7 @@ export function requestHarness(options: HarnessOptions = {}) {
     "node:perf_hooks": { performance },
     openai: FakeOpenAI,
     "./router.js": { isValidLocalCommand },
+    "./direct.js": { matchDirectCommand },
     "../memory/index.js": { buildMemoryContext, isMemoryCommand },
     "./index.js": { MAX_CONTEXT_TURNS: 10, MAX_CONTEXT_CHARACTERS: 6000 },
     "./streamResponse.js": { readResponseDeltas },

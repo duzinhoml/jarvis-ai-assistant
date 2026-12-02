@@ -26,7 +26,7 @@ The long-term goal is to develop an increasingly autonomous assistant with conte
 - **Speech Recognition:** Transcribe recorded audio using Whisper.
 - **Faster First Speech:** Stream OpenAI text into complete spoken sentences, use low reasoning effort, and report first-text and first-playback timings. Command-end silence is currently 900 ms.
 - **Voice Activity Detection (VAD):** Detect speech and silence with WebRTC VAD and use listening timeouts to process requests.
-- **Intent Classification:** Use OpenAI with Ollama fallback to route natural-language requests to approved commands, retaining validation and limited previous-command context.
+- **Intent Classification:** Route exact common status, application, and music requests locally before using OpenAI with Ollama fallback for other wording, retaining validation and limited previous-command context.
 - **macOS Integration:** Open Safari, Chrome, Visual Studio Code, and Finder. Retrieve the current time, date, and battery status.
 - **Music Commands:** Open a configured study playlist in Chrome and pause or resume Apple Music when explicitly named.
 - **Conversation History:** Save completed conversational exchanges locally and restore recent context across restarts, with session-only mode and an explicit history-clearing command.
@@ -203,7 +203,7 @@ The selected snapshot is wrapped as untrusted reference data in a request-only m
 
 Apple Music controls require an explicit target, such as “Jarvis, pause Apple Music.” They do not control the YouTube study playlist or other players.
 
-To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **217 isolated regression tests** covering memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
+To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **242 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
 
 ```bash
 swift native/audio/main.swift --test-streaming-buffer
@@ -251,7 +251,9 @@ In a user-run two-request comparison per mode, WAV preparation averaged **1245 m
 
 ### Intent Classification
 
-Uses a separate OpenAI request, with Ollama fallback, to distinguish conversational messages, approved local commands, and memory actions. Output is text: local commands remain allowlisted identifiers; memory objects are JSON parsed as `unknown` and checked with `isMemoryCommand()` before routing. This is runtime validation, not API-enforced structured output. Existing memory keys help the model reuse fact names; values are not supplied to classification. Limited previous-local-command context, explicit-list shortcuts, write/delete guards, and the missing-fact recall fallback remain in place. Failed classification returns `ERROR` without executing a command.
+Checks cancellation first, then uses `src/commands/direct.ts` for exact common phrases such as “what time is it”, “what's the date”, “what's my battery level”, application open/launch requests, “pause apple music”, “resume apple music”, and “open/play study music”. The fixed map covers 22 phrases for ten existing commands. Matching lowercases, normalizes curly apostrophes and whitespace, removes trailing `.`, `!`, or `?`, and compares the whole phrase. It does not strip negation, surrounding quotes, or additional actions. Direct matches return an existing allowlisted command without either model provider; unmatched wording, contextual follow-ups, and history clearing retain model routing. This reduces classification time for supported phrases, not all conversations, and speech synthesis still uses the configured speech provider.
+
+Other wording uses a separate OpenAI request, with Ollama fallback, to distinguish conversational messages, approved local commands, and memory actions. Output is text: local commands remain allowlisted identifiers; memory objects are JSON parsed as `unknown` and checked with `isMemoryCommand()` before routing. This is runtime validation, not API-enforced structured output. Existing memory keys help the model reuse fact names; values are not supplied to classification. Limited previous-local-command context, explicit-list shortcuts, write/delete guards, and the missing-fact recall fallback remain in place. Failed classification returns `ERROR` without executing a command.
 
 ### Explicit Memory
 
@@ -288,6 +290,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Cancel obsolete primary/fallback model requests and distinguish intentional cancellation from timeout/error recovery.
 - [x] Recognize wake-word stop/replacement requests during processing, preserving speech interruption and guarding late wake results.
 - [x] Stream model text into ElevenLabs V4 PCM playback, retain pre-playback Kokoro fallback, and measure faster first speech (Milestone 16).
+- [x] Bypass model classification for exact common commands while preserving cancellation and model routing for unmatched requests (Milestone 17).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 

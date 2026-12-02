@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { type LocalCommand, isValidLocalCommand } from "./router.js";
 import { type MemoryCommand, isMemoryCommand } from "../memory/index.js";
+import { matchDirectCommand } from "./direct.js";
 
 export type ClassificationResult =
   | { status: "COMMAND"; command: LocalCommand }
@@ -103,6 +104,10 @@ export const classifyIntent = async (
   signal?: AbortSignal,
 ): Promise<ClassificationResult> => {
   if (signal?.aborted) return { status: "CANCELLED" };
+
+  const directCommand = matchDirectCommand(input);
+  if (directCommand !== null)
+    return { status: "COMMAND", command: directCommand };
 
   if (hasExplicitMemoryListRequest(input))
     return { status: "MEMORY", command: { action: "list" } };

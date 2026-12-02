@@ -241,7 +241,7 @@ The system prompt directs the model to use current saved facts over stale conver
 
 `src/main.ts` loads configuration using Node's `loadEnvFile` before starting the controller. Configure `OPENAI_API_KEY` privately and run from the project root. Credential values must not appear in source, diagnostics, or version control.
 
-Both classification and conversation use `gpt-6.1-terra` through the OpenAI Responses API with `store: false` and `reasoning.effort: "low"`. Classification sends its prompt, current input, known fact keys, and limited previous-command context. Conversation sends the bounded message sequence described above and requests streamed output. Whisper transcription, fallback Kokoro synthesis, native audio, and history/fact files remain local; selected context is sent to OpenAI and primary speech text is sent to ElevenLabs. `store: false` is not an offline or blanket zero-retention guarantee.
+When model classification is needed, classification and conversation use `gpt-6.1-terra` through the OpenAI Responses API with `store: false` and `reasoning.effort: "low"`. Milestone 17 adds exact local-command shortcuts after the cancellation guard and before model routing, as documented below. Model classification sends its prompt, current input, known fact keys, and limited previous-command context. Conversation sends the bounded message sequence described above and requests streamed output. Whisper transcription, fallback Kokoro synthesis, native audio, and history/fact files remain local; selected context is sent to OpenAI and primary speech text is sent to ElevenLabs. `store: false` is not an offline or blanket zero-retention guarantee.
 
 Each client has a **30,000 ms timeout** and **`maxRetries: 0`**. The provider-selection catch permits fallback only for SDK connection errors (including timeouts), HTTP **429**, or HTTP **5xx**, before playback starts. Other errors produce fixed diagnostics. Classification requires a completed response before routing. Conversation can begin speaking complete sentences before generation finishes, but requires an explicit `response.completed` event with completed status before saving a turn. Failed/incomplete events, explicit error events, and unconfirmed stream termination fail the turn; an unfinished final sentence is not flushed. Whitespace-only conversational output is rejected. After partial playback, the answer is not restarted through Ollama.
 
@@ -964,3 +964,34 @@ At closeout, **217 isolated tests pass**, along with TypeScript checking, Swift 
 Native `--test-playback` additionally exercises circular playback wraparound and starvation, end/drain semantics, overflow prevention, persistent PCM resampling with packet-boundary continuity and preserved pitch/duration, streaming command validation, acceptance backpressure, STOP during a full buffer, and existing WAV playback. Missing STOP acknowledgment and forced termination are exercised with simulated timers, not by hanging a real audio device.
 
 User-run live tests passed normal conversational PCM playback, interruption during speech followed by a successful time command, and replacement before first speech without resuming the old explanation. A temporary diagnostic forced a pre-playback ElevenLabs failure; the Kokoro warning appeared and the following time command succeeded. The diagnostic was removed, and `canStreamNativePlayback()` was restored to its capability check after the WAV/PCM comparison. The duplicate chunk log in that diagnostic represented the failed synthesis attempt and its retry, not two playback requests. Perceived voice naturalness and real-device behavior require live listening; offline tests alone do not establish them.
+
+## 19. Milestone 17: Direct Routing for Common Commands
+
+`classifyIntent()` checks the caller's abort signal first, then calls `matchDirectCommand()` from `src/commands/direct.ts`. A match immediately returns an existing `COMMAND` result without creating an OpenAI request or contacting Ollama. The controller still executes the approved command through the existing executor and speech path. The explicit memory-list shortcut, model classifier, and provider fallback remain afterward.
+
+The module-level `Map<string, LocalCommand>` contains 22 exact phrases for ten commands:
+
+| Command            | Accepted phrases before normalization                                                    |
+| ------------------ | ---------------------------------------------------------------------------------------- |
+| `GET_TIME`         | `what time is it`; `what's the time`                                                     |
+| `GET_DATE`         | `what date is it`; `what's the date`                                                     |
+| `GET_BATTERY`      | `what's my battery level`; `what is my battery level`                                    |
+| `OPEN_SAFARI`      | `open safari`; `launch safari`                                                           |
+| `OPEN_CHROME`      | `open chrome`; `launch chrome`; `open google chrome`; `launch google chrome`             |
+| `OPEN_FINDER`      | `open finder`; `launch finder`                                                           |
+| `OPEN_VSCODE`      | `open visual studio code`; `launch visual studio code`; `open vs code`; `launch vs code` |
+| `PAUSE_MUSIC`      | `pause apple music`                                                                      |
+| `RESUME_MUSIC`     | `resume apple music`                                                                     |
+| `OPEN_STUDY_MUSIC` | `open study music`; `play study music`                                                   |
+
+Normalization trims, lowercases, converts right curly apostrophes to straight apostrophes, collapses consecutive whitespace, removes a trailing run of `.`, `!`, or `?`, and trims again. The normalized whole string is looked up with `Map.get()`; missing entries return `null`. Internal punctuation, quotation marks, negation, and extra actions are not stripped. For example, `open   Safari ?` matches, while `Don't open Safari`, `How do I open Safari?`, quoted commands, and combined requests do not use the shortcut. Unmatched text retains model routing; these shortcut exclusions do not independently guarantee every model classification result.
+
+Contextual follow-ups and history clearing remain model-routed. Memory write/delete behavior is unchanged. Generic `play music`, `pause music`, and `resume music` are not direct commands: study-playlist and Apple Music actions keep their explicit targets. Cancellation takes precedence even for exact supported phrases.
+
+### Validation and Timing
+
+TypeScript, whitespace checking, and the full **242-test suite** pass. `src/tests/direct-commands.ts` adds 25 tests covering each phrase group, formatting, exact-match exclusions, zero-provider routing, cancellation priority, and continued model routing for unmatched input. Provider cancellation tests now use an unmatched time-request wording so they continue exercising the network path instead of accidentally taking the shortcut. All checks use synthetic providers and data; no applications, audio, credentials, or live services are accessed by the tests.
+
+Reported successful live status, application, and music checks, including launch requests and their negated/informational exclusions. Supplied logs measured time routing at 0–1 ms and date/Chrome routing at 0 ms. PROCESSING-to-first-playback averaged approximately 1.47 seconds for the tested time pair, 1.65 seconds for the date pair, and 1.50 seconds for the Chrome pair. These small samples are not fixed latency guarantees; 0 ms means below the rounded timing resolution, not zero computation.
+
+This milestone removes the model classification request for supported phrases only. General conversation still passes through model classification before response generation; primary ElevenLabs speech still uses the network even for directly routed local commands. A later slow conversational sample spent 9.29 seconds waiting for OpenAI's first text while PCM preparation remained 682 ms. That observation alone does not identify Wi-Fi as the cause.
