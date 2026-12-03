@@ -275,7 +275,7 @@ test("cancellation takes precedence over direct routing", async () => {
 
 test("unmatched wording still reaches model classification", async () => {
   const harness = requestHarness({ primary: async () => ({ status: "completed", output_text: "NONE" }) });
-  for (const input of ["Could you tell me the current time?", "Explain closures.",
+  for (const input of ["Could you tell me the current time?", "Tell me a joke.",
     "Don't answer: what time is it?", 'Say "what time is it"']) {
     const result = await harness.classifyIntent(input, null);
     assert.equal(result.status, "NONE");

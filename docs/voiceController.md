@@ -241,7 +241,7 @@ The system prompt directs the model to use current saved facts over stale conver
 
 `src/main.ts` loads configuration using Node's `loadEnvFile` before starting the controller. Configure `OPENAI_API_KEY` privately and run from the project root. Credential values must not appear in source, diagnostics, or version control.
 
-When model classification is needed, classification and conversation use `gpt-6.1-terra` through the OpenAI Responses API with `store: false` and `reasoning.effort: "low"`. Milestone 17 adds exact local-command shortcuts after the cancellation guard and before model routing, as documented below. Model classification sends its prompt, current input, known fact keys, and limited previous-command context. Conversation sends the bounded message sequence described above and requests streamed output. Whisper transcription, fallback Kokoro synthesis, native audio, and history/fact files remain local; selected context is sent to OpenAI and primary speech text is sent to ElevenLabs. `store: false` is not an offline or blanket zero-retention guarantee.
+When model classification is needed, classification and conversation use `gpt-6.1-terra` through the OpenAI Responses API with `store: false` and `reasoning.effort: "low"`. Milestone 17 adds exact local-command shortcuts after the cancellation guard; Milestone 18 adds eligible conversational shortcuts before model routing, as documented below. Model classification sends its prompt, current input, known fact keys, and limited previous-command context. Conversation sends the bounded message sequence described above and requests streamed output. Whisper transcription, fallback Kokoro synthesis, native audio, and history/fact files remain local; selected context is sent to OpenAI and primary speech text is sent to ElevenLabs. `store: false` is not an offline or blanket zero-retention guarantee.
 
 Each client has a **30,000 ms timeout** and **`maxRetries: 0`**. The provider-selection catch permits fallback only for SDK connection errors (including timeouts), HTTP **429**, or HTTP **5xx**, before playback starts. Other errors produce fixed diagnostics. Classification requires a completed response before routing. Conversation can begin speaking complete sentences before generation finishes, but requires an explicit `response.completed` event with completed status before saving a turn. Failed/incomplete events, explicit error events, and unconfirmed stream termination fail the turn; an unfinished final sentence is not flushed. Whitespace-only conversational output is rejected. After partial playback, the answer is not restarted through Ollama.
 
@@ -994,4 +994,36 @@ TypeScript, whitespace checking, and the full **242-test suite** pass. `src/test
 
 Reported successful live status, application, and music checks, including launch requests and their negated/informational exclusions. Supplied logs measured time routing at 0–1 ms and date/Chrome routing at 0 ms. PROCESSING-to-first-playback averaged approximately 1.47 seconds for the tested time pair, 1.65 seconds for the date pair, and 1.50 seconds for the Chrome pair. These small samples are not fixed latency guarantees; 0 ms means below the rounded timing resolution, not zero computation.
 
-This milestone removes the model classification request for supported phrases only. General conversation still passes through model classification before response generation; primary ElevenLabs speech still uses the network even for directly routed local commands. A later slow conversational sample spent 9.29 seconds waiting for OpenAI's first text while PCM preparation remained 682 ms. That observation alone does not identify Wi-Fi as the cause.
+At the Milestone 17 checkpoint, this removed the model classification request for supported command phrases only; general conversation still passed through model classification before response generation. Primary ElevenLabs speech still uses the network even for directly routed local commands. A later slow conversational sample spent 9.29 seconds waiting for OpenAI's first text while PCM preparation remained 682 ms. That observation alone does not identify Wi-Fi as the cause.
+
+## 20. Milestone 18: Faster Conversational Routing
+
+`src/commands/conversational.ts` identifies a limited class of requests that can skip model classification and proceed directly to conversational generation. The classifier's order is now: caller cancellation, exact direct commands, explicit memory listing, eligible conversation, then model classification. A conversational shortcut returns `{ status: "NONE" }`, which the controller already routes to `processMessage()`; it does not skip the conversational model, its memory/history context, or speech synthesis.
+
+`hasConversationalOpening()` trims, lowercases, and collapses whitespace, then requires one of these complete openings followed by whitespace and a non-whitespace topic:
+
+- `explain`
+- `define`
+- `describe`
+- `teach me`
+- `help me understand`
+- `walk me through`
+
+`canRouteConversation()` additionally requires both exclusion helpers to return false:
+
+| Helper                | Case-insensitive whole-word or phrase exclusions                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `hasRoutingAction()`  | `open`, `launch`, `play`, `pause`, `resume`, `remember`, `save`, `store`, `update`, `forget`, `clear`, `delete`, `erase` |
+| `hasRoutingSubject()` | `time`, `date`, `battery`, `charging`, `history`, `safari`, `chrome`, `finder`, `music`, `visual studio code`, `vs code` |
+
+Exclusions apply anywhere, including quoted and negated mentions. They retain model classification instead of deciding the final route. For example, `Explain closures` and `Describe computer memory` qualify; `Explain how to open Safari` retains classification and can receive guidance without launching Safari, while `Describe my battery status` retains classification and can request a real device reading. Whole-word matching avoids accidental exclusions for `display`, `closure`, or `runtime`. It deliberately excludes some ordinary explanations, such as `Explain compile time` or `Define update semantics` when an exact action/subject word appears; these requests remain functional through the model path.
+
+These are conservative lexical rules, not a general semantic classifier. Unlisted openings, unsupported wording, action synonyms/inflections outside the exclusion lists, and unusual mixed requests are not comprehensively resolved. The shortcut itself executes no command or memory operation; any expansion should be accompanied by regression cases. Existing direct commands, memory validators, contextual follow-ups, provider fallback, history completion guards, streaming playback, and interruption ownership remain in place.
+
+### Validation and Live Results
+
+TypeScript, whitespace checking, and the full **263-test suite** pass. The 21 cases in `src/tests/conversational-routing.ts` cover supported openings and nonempty topics, word boundaries and formatting, action/subject exclusions, mixed requests, zero-provider conversational decisions, cancellation priority, and retained direct-command/memory-list priority. The direct-route test for unmatched model wording now uses `Tell me a joke` rather than an eligible explanation, preserving its original purpose. Test providers, runtime configuration, and data are synthetic; no real credentials, APIs, applications, or audio are used.
+
+Tests passed all six opening groups. Supplied explanation/definition/help/walkthrough logs showed classification at 0–2 ms. `Help me understand closures` reached its first playback request at 3351 ms, with 700 ms between first-sentence readiness and playback request; the supplied walkthrough sample measured 3671 ms and 610 ms respectively. Remaining model-startup, synthesis, and network variation still affect total wait; removing classification is not a fixed end-to-end speed guarantee.
+
+Exclusion checks retained model classification: Safari guidance took 1650 ms to classify and answered conversationally; supplied battery requests took approximately 1111–1996 ms and returned executor readings. The direct time route remained at 0 ms in the supplied checks. The final replacement test interrupted a shortcut-routed explanation after generation began but before speech, answered the new time request with 0 ms classification and a 1502 ms first-playback-request timestamp, and returned to readiness without speaking the old explanation. These live observations complement the isolated suite; they do not establish behavior for every possible utterance.

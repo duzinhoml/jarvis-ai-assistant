@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { type LocalCommand, isValidLocalCommand } from "./router.js";
 import { type MemoryCommand, isMemoryCommand } from "../memory/index.js";
 import { matchDirectCommand } from "./direct.js";
+import { canRouteConversation } from "./conversational.js";
 
 export type ClassificationResult =
   | { status: "COMMAND"; command: LocalCommand }
@@ -111,6 +112,8 @@ export const classifyIntent = async (
 
   if (hasExplicitMemoryListRequest(input))
     return { status: "MEMORY", command: { action: "list" } };
+
+  if (canRouteConversation(input)) return { status: "NONE" };
 
   const isFollowUp = isContextualFollowUp(input);
   const hasExplicitAction = /\b(open|launch)\b/i.test(input);
