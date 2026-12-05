@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasConversationalOpening, hasRoutingAction, hasRoutingSubject, canRouteConversation } from "../commands/conversational.js";
+import { hasConversationalOpening, hasRoutingAction, hasRoutingSubject, canRouteConversation, hasPersonalReference, hasQuestionOpening, hasStoredMemoryReference, hasCurrentStatusReference } from "../commands/conversational.js";
 import { requestHarness } from "./helpers/request-harness.js";
 
 test("conversation candidates recognize supported openings with a nonempty topic", () => {
@@ -179,4 +179,288 @@ test("help and walkthrough requests bypass providers only when eligible", async 
   }
   assert.equal(harness.calls.primary, 2);
   assert.equal(harness.calls.fallback, 0);
+});
+
+test("personal references match complete words without regard to capitalization", () => {
+  for (const word of ["my", "mine", "me", "our", "ours", "us", "your", "yours", "you", "i"]) {
+    assert.equal(hasPersonalReference(`How does ${word.toUpperCase()} relate to this?`), true);
+  }
+  assert.equal(hasPersonalReference("How does my saved preference affect your answers?"), true);
+});
+
+test("personal reference matching preserves general topics and substring boundaries", () => {
+  for (const input of ["How does a closure work?", "How does memory allocation work?",
+    "How does a mouse communicate?", "How does resource management work?",
+    "Explain a young mineral sample"]) {
+    assert.equal(hasPersonalReference(input), false);
+  }
+});
+
+test("how-does questions recognize complete openings and require a nonempty topic", () => {
+  for (const input of ["How does a closure work?", "  HOW   DOES memory allocation work?  ", "how\tdoes\na promise work?"]) {
+    assert.equal(hasQuestionOpening(input), true);
+  }
+  for (const input of ["", "how does", "how does   ", "how doesn't a closure work?", "how doesit work?",
+    "how do", "Explain how does a closure work", "What are closures?"]) {
+    assert.equal(hasQuestionOpening(input), false);
+  }
+});
+
+test("question opening detection alone does not approve personal or mixed requests", () => {
+  assert.equal(hasQuestionOpening("How does my battery work?"), true);
+  assert.equal(hasQuestionOpening("How does a closure work, and open Safari?"), true);
+});
+
+test("general how-does questions qualify while personal, status, and mixed requests retain classification", () => {
+  for (const input of ["How does a closure work?", "How does memory allocation work?", "  HOW\tDOES a promise work?  "]) {
+    assert.equal(canRouteConversation(input), true);
+  }
+  for (const input of ["How does my saved preference affect your answers?", "How does a closure help me?",
+    "How does our rover work?", "How does the battery status look?", "How does Safari work?",
+    "How does a closure work, and open Finder?", "How does memory work? Forget my favorite color.",
+    "How does a closure work, then pause Apple Music?", "How does"]) {
+    assert.equal(canRouteConversation(input), false);
+  }
+});
+
+test("eligible how-does questions bypass providers regardless of previous local context", async () => {
+  const harness = requestHarness();
+  for (const input of ["How does a closure work?", "How does a promise work?"]) {
+    assert.equal((await harness.classifyIntent(input, "OPEN_SAFARI", ["favorite color"])).status, "NONE");
+  }
+  assert.deepEqual(harness.calls, { primary: 0, fallback: 0, speech: 0 });
+});
+
+test("excluded questions retain model routing and personal fact recall still uses its existing route", async () => {
+  const harness = requestHarness({ primary: async () => ({ status: "completed", output_text: "NONE" }) });
+  for (const input of ["How does my saved preference affect your answers?", "How does Safari work?",
+    "How does a closure work, and open Finder?"]) {
+    assert.equal((await harness.classifyIntent(input, null)).status, "NONE");
+  }
+  assert.equal(harness.calls.primary, 3);
+  const recall = await harness.classifyIntent("What is my favorite color?", null, ["favorite color"]);
+  assert.equal(recall.status, "MEMORY");
+  if (recall.status === "MEMORY") {
+    assert.equal(recall.command.action, "recall");
+    if (recall.command.action === "recall") assert.equal(recall.command.key, "favorite color");
+  }
+  assert.equal(harness.calls.primary, 4);
+  assert.equal(harness.calls.fallback, 0);
+});
+
+test("cancellation still precedes question shortcuts and prior teaching openings keep their behavior", async () => {
+  const harness = requestHarness();
+  const controller = new AbortController();
+  controller.abort();
+  assert.equal((await harness.classifyIntent("How does a closure work?", null, [], controller.signal)).status, "CANCELLED");
+  assert.deepEqual(harness.calls, { primary: 0, fallback: 0, speech: 0 });
+  for (const input of ["Teach me closures", "Help me understand promises", "Walk me through computer memory",
+    "Explain my favorite color"]) {
+    assert.equal(canRouteConversation(input), true);
+  }
+});
+
+test("how-do openings accept general questions and require complete words and a topic", () => {
+  for (const input of ["How do closures work?", "HOW\tDO promises work?", "How do computers process information?"]) {
+    assert.equal(hasQuestionOpening(input), true);
+    assert.equal(canRouteConversation(input), true);
+  }
+  for (const input of ["how do", "how do   ", "how dogs work", "how doing works", "how don't closures work?"]) {
+    assert.equal(hasQuestionOpening(input), false);
+  }
+});
+
+test("how-do questions preserve first-person, status, and action exclusions", () => {
+  for (const input of ["How do I prefer coffee?", "How do I open Safari?", "How do my saved preferences work?",
+    "How do batteries affect the battery status?", "How do closures work? Open Finder.",
+    "How do closures work, and forget the saved preference?"]) {
+    assert.equal(hasQuestionOpening(input), true);
+    assert.equal(canRouteConversation(input), false);
+  }
+});
+
+test("how-do questions bypass classification only when eligible", async () => {
+  const harness = requestHarness({ primary: async () => ({ status: "completed", output_text: "NONE" }) });
+  for (const input of ["How do closures work?", "How do promises work?"]) {
+    assert.equal((await harness.classifyIntent(input, null)).status, "NONE");
+  }
+  assert.equal(harness.calls.primary, 0);
+  for (const input of ["How do I prefer coffee?", "How do I open Safari?", "How do my saved preferences work?"]) {
+    assert.equal((await harness.classifyIntent(input, null)).status, "NONE");
+  }
+  assert.equal(harness.calls.primary, 3);
+  const controller = new AbortController();
+  controller.abort();
+  assert.equal((await harness.classifyIntent("How do closures work?", null, [], controller.signal)).status, "CANCELLED");
+  assert.equal(harness.calls.primary, 3);
+});
+test("stored-memory references match complete case-insensitive words", () => {
+  for (const word of ["saved", "stored", "remembered", "fact", "facts", "preference", "preferences", "profile", "profiles"]) {
+    assert.equal(hasStoredMemoryReference(`What is the ${word.toUpperCase()}?`), true);
+  }
+});
+
+test("stored-memory reference detection preserves unrelated words and general topics", () => {
+  for (const input of ["How does a closure work?", "What is memory allocation?", "Explain factorials",
+    "How does a factory work?", "Describe profiled performance", "What is preferring one algorithm over another?"]) {
+    assert.equal(hasStoredMemoryReference(input), false);
+  }
+});
+
+test("stored-memory exclusions apply to question routes while preserving existing conversational openings", () => {
+  for (const input of ["How does the saved preference affect responses?", "How do stored facts work?",
+    "How does the remembered profile work?"]) {
+    assert.equal(hasQuestionOpening(input), true);
+    assert.equal(hasPersonalReference(input), false);
+    assert.equal(canRouteConversation(input), false);
+  }
+  assert.equal(canRouteConversation("How does a closure work?"), true);
+  assert.equal(canRouteConversation("How do promises work?"), true);
+  assert.equal(canRouteConversation("Explain stored preferences"), true);
+});
+
+test("stored-memory questions reach the model while general questions bypass it", async () => {
+  const harness = requestHarness({ primary: async () => ({ status: "completed", output_text: "NONE" }) });
+  for (const input of ["How does a closure work?", "How do promises work?"]) {
+    assert.equal((await harness.classifyIntent(input, null)).status, "NONE");
+  }
+  assert.equal(harness.calls.primary, 0);
+  for (const input of ["How does the saved preference affect responses?", "How do stored facts work?"]) {
+    assert.equal((await harness.classifyIntent(input, null)).status, "NONE");
+  }
+  assert.equal(harness.calls.primary, 2);
+  assert.equal(harness.calls.fallback, 0);
+});
+
+test("current-status references use complete case-insensitive words", () => {
+  for (const word of ["now", "today", "current", "currently", "clock", "day", "charge", "charged", "power", "level"]) {
+    assert.equal(hasCurrentStatusReference(`How does the ${word.toUpperCase()} relate?`), true);
+  }
+  for (const input of ["How does acknowledgment work?", "How do concurrent tasks work?",
+    "How does a daylight sensor work?", "How do empowered teams work?"]) {
+    assert.equal(hasCurrentStatusReference(input), false);
+  }
+});
+
+test("status exclusions apply only to question eligibility and leave ordinary explanations unchanged", () => {
+  assert.equal(canRouteConversation("How does a closure work?"), true);
+  for (const input of ["How does the current charge look?", "How do the power and level relate?",
+    "How does the clock work?"]) {
+    assert.equal(hasQuestionOpening(input), true);
+    assert.equal(canRouteConversation(input), false);
+  }
+  assert.equal(canRouteConversation("Explain electric charge"), true);
+});
+
+test("status-related question openings retain model classification", async () => {
+  const harness = requestHarness({ primary: async () => ({ status: "completed", output_text: "NONE" }) });
+  assert.equal((await harness.classifyIntent("How does a closure work?", null)).status, "NONE");
+  assert.equal(harness.calls.primary, 0);
+  for (const input of ["How does the current charge look?", "How does the clock work?"]) {
+    assert.equal((await harness.classifyIntent(input, null)).status, "NONE");
+  }
+  assert.equal(harness.calls.primary, 2);
+  assert.equal(harness.calls.fallback, 0);
+});
+
+test("what-is openings require a complete phrase and nonempty topic", () => {
+  for (const input of ["What is a closure?", "WHAT\tIS memory allocation?", "  what   is a promise?  "]) {
+    assert.equal(hasQuestionOpening(input), true);
+    assert.equal(canRouteConversation(input), true);
+  }
+  for (const input of ["what is", "what is   ", "what isn't a promise?", "what island is this?", "what isthis?"]) {
+    assert.equal(hasQuestionOpening(input), false);
+  }
+});
+
+test("what-is questions retain personal, saved-memory, status, and action exclusions", () => {
+  for (const input of ["What is my favorite color?", "What is the saved test phrase?", "What is the current charge?",
+    "What is the battery status?", "What is a closure? Open Safari.", "What is your name?"]) {
+    assert.equal(hasQuestionOpening(input), true);
+    assert.equal(canRouteConversation(input), false);
+  }
+});
+
+test("general definitions bypass providers while excluded what-is requests retain classification", async () => {
+  const harness = requestHarness({ primary: async () => ({ status: "completed", output_text: "NONE" }) });
+  for (const input of ["What is a closure?", "What is a promise?"]) {
+    assert.equal((await harness.classifyIntent(input, null)).status, "NONE");
+  }
+  assert.equal(harness.calls.primary, 0);
+  for (const input of ["What is the saved test phrase?", "What is the current charge?", "What is your name?"]) {
+    assert.equal((await harness.classifyIntent(input, null)).status, "NONE");
+  }
+  assert.equal(harness.calls.primary, 3);
+  assert.equal(harness.calls.fallback, 0);
+});
+
+test("what's questions normalize curly apostrophes and require a complete opening with a topic", () => {
+  for (const input of ["What's a closure?", "What’s a promise?", "  WHAT’S\ta closure?  "]) {
+    assert.equal(hasQuestionOpening(input), true);
+    assert.equal(canRouteConversation(input), true);
+  }
+  for (const input of ["what's", "what’s   ", "whats a closure?", "what'sa closure?", '"what\'s a closure?"']) {
+    assert.equal(hasQuestionOpening(input), false);
+  }
+});
+
+test("contracted question openings preserve personal, memory, status, and action exclusions", () => {
+  for (const input of ["What’s my favorite color?", "What's the saved test phrase?", "What’s the current charge?",
+    "What's the battery level?", "What’s your name?", "What's a closure? Open Safari."]) {
+    assert.equal(hasQuestionOpening(input), true);
+    assert.equal(canRouteConversation(input), false);
+  }
+});
+
+test("contracted general questions bypass providers while direct routes and memory recall retain priority", async () => {
+  const harness = requestHarness({ primary: async () => ({ status: "completed", output_text: "NONE" }) });
+  for (const input of ["What's a closure?", "What’s a promise?"]) {
+    assert.equal((await harness.classifyIntent(input, null)).status, "NONE");
+  }
+  const time = await harness.classifyIntent("What’s the time?", null);
+  assert.equal(time.status, "COMMAND");
+  if (time.status === "COMMAND") assert.equal(time.command, "GET_TIME");
+  assert.equal(harness.calls.primary, 0);
+  const recall = await harness.classifyIntent("What's my favorite color?", null, ["favorite color"]);
+  assert.equal(recall.status, "MEMORY");
+  if (recall.status === "MEMORY") assert.equal(recall.command.action, "recall");
+  assert.equal(harness.calls.primary, 1);
+  assert.equal((await harness.classifyIntent("What's the saved test phrase?", null)).status, "NONE");
+  assert.equal(harness.calls.primary, 2);
+});
+
+test("how-is and how's openings normalize formatting and require a topic", () => {
+  for (const input of ["How is a closure useful?", "How's a promise useful?", "HOW’S\tcomputer memory organized?",
+    "  how   is a closure useful?  "]) {
+    assert.equal(hasQuestionOpening(input), true);
+    assert.equal(canRouteConversation(input), true);
+  }
+  for (const input of ["how is", "how's   ", "how’s", "how island works", "how'sa closure useful?",
+    "how isn't a closure useful?"]) {
+    assert.equal(hasQuestionOpening(input), false);
+  }
+});
+
+test("how-is and contracted questions preserve all question-route exclusions", () => {
+  for (const input of ["How's my battery?", "How is the current charge?", "How’s the saved preference used?",
+    "How is your name pronounced?", "How is Safari doing?", "How is a closure useful? Open Finder."]) {
+    assert.equal(hasQuestionOpening(input), true);
+    assert.equal(canRouteConversation(input), false);
+  }
+});
+
+test("how-is questions bypass providers only when eligible and still respect cancellation", async () => {
+  const harness = requestHarness({ primary: async () => ({ status: "completed", output_text: "NONE" }) });
+  for (const input of ["How is a closure useful?", "How’s a promise useful?"]) {
+    assert.equal((await harness.classifyIntent(input, null)).status, "NONE");
+  }
+  assert.equal(harness.calls.primary, 0);
+  for (const input of ["How's my battery?", "How is the current charge?", "How’s the saved preference used?"]) {
+    assert.equal((await harness.classifyIntent(input, null)).status, "NONE");
+  }
+  assert.equal(harness.calls.primary, 3);
+  const controller = new AbortController();
+  controller.abort();
+  assert.equal((await harness.classifyIntent("How is a closure useful?", null, [], controller.signal)).status, "CANCELLED");
+  assert.equal(harness.calls.primary, 3);
 });

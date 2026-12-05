@@ -26,7 +26,7 @@ The long-term goal is to develop an increasingly autonomous assistant with conte
 - **Speech Recognition:** Transcribe recorded audio using Whisper.
 - **Faster First Speech:** Stream OpenAI text into complete spoken sentences, use low reasoning effort, and report first-text and first-playback timings. Command-end silence is currently 900 ms.
 - **Voice Activity Detection (VAD):** Detect speech and silence with WebRTC VAD and use listening timeouts to process requests.
-- **Intent Classification:** Route exact common commands and eligible explanation/teaching requests locally before using OpenAI with Ollama fallback for other wording, retaining validation and limited previous-command context.
+- **Intent Classification:** Route exact common commands and eligible explanation, teaching, and general-question requests locally before using OpenAI with Ollama fallback for other wording, retaining validation and limited previous-command context.
 - **macOS Integration:** Open Safari, Chrome, Visual Studio Code, and Finder. Retrieve the current time, date, and battery status.
 - **Music Commands:** Open a configured study playlist in Chrome and pause or resume Apple Music when explicitly named.
 - **Conversation History:** Save completed conversational exchanges locally and restore recent context across restarts, with session-only mode and an explicit history-clearing command.
@@ -203,7 +203,7 @@ The selected snapshot is wrapped as untrusted reference data in a request-only m
 
 Apple Music controls require an explicit target, such as “Jarvis, pause Apple Music.” They do not control the YouTube study playlist or other players.
 
-To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **263 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
+To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **290 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
 
 ```bash
 swift native/audio/main.swift --test-streaming-buffer
@@ -255,6 +255,8 @@ Checks cancellation first, then uses `src/commands/direct.ts` for exact common p
 
 After the direct-command and explicit memory-list shortcuts, `src/commands/conversational.ts` can route requests beginning `explain`, `define`, `describe`, `teach me`, `help me understand`, or `walk me through` directly to conversational generation. A nonempty topic is required. Whole-word action and command-subject exclusions retain model classification for inputs mentioning supported application/status targets, history, or action verbs such as `open`, `remember`, and `delete`. Eligible requests return `NONE` locally, skipping only the classification request; the conversational model still receives the usual history, selected memory, and cancellation signal. The exclusions are intentionally conservative lexical rules, not a complete semantic intent detector: for example, `explain computer memory` qualifies while `explain compile time` retains classification.
 
+General questions beginning `how does`, `how do`, `how is`, `how's`, `what is`, or `what's` can also qualify. This question path additionally excludes personal references, saved-memory terms, and current-status terms; the six earlier explanation/teaching openings keep their previous behavior. Question normalization accepts curly apostrophes. For example, `what is a closure` can skip classification, while `what is my favorite color`, `what is the saved test phrase`, and `how's my battery` retain model routing. These filters cover listed words rather than all meanings or synonyms; broad bare `how` and `what` prefixes are not shortcuts.
+
 Other wording uses a separate OpenAI request, with Ollama fallback, to distinguish conversational messages, approved local commands, and memory actions. Output is text: local commands remain allowlisted identifiers; memory objects are JSON parsed as `unknown` and checked with `isMemoryCommand()` before routing. This is runtime validation, not API-enforced structured output. Existing memory keys help the model reuse fact names; values are not supplied to classification. Limited previous-local-command context, explicit-list shortcuts, write/delete guards, and the missing-fact recall fallback remain in place. Failed classification returns `ERROR` without executing a command.
 
 ### Explicit Memory
@@ -294,6 +296,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Stream model text into ElevenLabs V4 PCM playback, retain pre-playback Kokoro fallback, and measure faster first speech (Milestone 16).
 - [x] Bypass model classification for exact common commands while preserving cancellation and model routing for unmatched requests (Milestone 17).
 - [x] Bypass model classification for eligible explanation and teaching requests with conservative action/subject exclusions (Milestone 18).
+- [x] Extend conversational shortcuts to six general-question openings with personal, saved-memory, and status exclusions (Milestone 19).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 

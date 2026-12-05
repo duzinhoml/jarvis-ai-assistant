@@ -18,9 +18,42 @@ export const hasRoutingSubject = (input: string): boolean => {
 };
 
 export const canRouteConversation = (input: string): boolean => {
+  const eligibleQuestion: boolean =
+    hasQuestionOpening(input) &&
+    !hasPersonalReference(input) &&
+    !hasStoredMemoryReference(input) &&
+    !hasCurrentStatusReference(input);
+
   return (
-    hasConversationalOpening(input) &&
+    (hasConversationalOpening(input) || eligibleQuestion) &&
     !hasRoutingAction(input) &&
     !hasRoutingSubject(input)
+  );
+};
+
+export const hasPersonalReference = (input: string): boolean => {
+  return /\b(?:my|mine|me|our|ours|us|your|yours|you|i)\b/i.test(input);
+};
+
+export const hasQuestionOpening = (input: string): boolean => {
+  const normalizedInput = input
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/’/g, "'");
+  return /^(how\s+does|how\s+do|how\s+is|how's|what\s+is|what's)\s+\S/i.test(
+    normalizedInput,
+  );
+};
+
+export const hasStoredMemoryReference = (input: string): boolean => {
+  return /\b(?:saved|stored|remembered|fact|facts|preference|preferences|profile|profiles)\b/i.test(
+    input,
+  );
+};
+
+export const hasCurrentStatusReference = (input: string): boolean => {
+  return /\b(?:now|today|current|currently|clock|day|charge|charged|power|level)\b/i.test(
+    input,
   );
 };
