@@ -7,6 +7,59 @@ import {
   isLearningRequest,
   scoreMemoryFact,
 } from "../memory/context.js";
+import { memoryRetrievalCases } from "./helpers/memory-retrieval-cases.js";
+
+test("color follow-ups exclude color facts belonging to another subject", () => {
+  const facts = [
+    { key: "favorite_color", value: "green" },
+    { key: "rover_color", value: "blue" },
+    { key: "test_rover", value: "Amber Kite" },
+  ];
+  const result = selectMemoryContextFacts(
+    facts,
+    "What color is it?",
+    "Describe my test rover without mentioning its color",
+  );
+  assert.ok(result.some(fact => fact.key === "rover_color"));
+  assert.ok(!result.some(fact => fact.key === "favorite_color"));
+});
+
+test("meets the synthetic retrieval targets", () => {
+  for (const fixture of memoryRetrievalCases) {
+    assert.deepEqual(
+      selectMemoryContextFacts(fixture.facts, fixture.request).map(fact => fact.key),
+      fixture.expectedKeys,
+      fixture.name,
+    );
+  }
+});
+
+test("color filtering keeps the requested subject and supports spelling aliases", () => {
+  const facts = [
+    { key: "favorite_color", value: "green" },
+    { key: "rover_color", value: "red" },
+    { key: "code_editor", value: "Visual Studio Code" },
+  ];
+  for (const request of ["Use my rover's color", "Use my rover's colour", "Use my rover's hue"]) {
+    assert.deepEqual(selectMemoryContextFacts(facts, request), [facts[1]]);
+  }
+  assert.deepEqual(selectMemoryContextFacts(facts, "Use my favorite color"), [facts[0]]);
+  assert.deepEqual(selectMemoryContextFacts(facts, "Use my rover and favorite color"), [facts[0], facts[1]]);
+});
+
+test("color filtering preserves explicitly named values and other relevant facts", () => {
+  const facts = [
+    { key: "favorite_color", value: "forest green" },
+    { key: "rover_color", value: "red" },
+    { key: "test_rover", value: "Amber Kite" },
+  ];
+  assert.deepEqual(
+    selectMemoryContextFacts(facts, "Compare my rover color with forest green"),
+    [facts[0], facts[1], facts[2]],
+  );
+  assert.deepEqual(selectMemoryContextFacts(facts, "Describe my rover"), [facts[1], facts[2]]);
+  assert.deepEqual(selectMemoryContextFacts(facts, "What color?"), [facts[0], facts[1]]);
+});
 
 test("ranks stronger memory matches before weaker matches", () => {
   const facts = [
@@ -86,10 +139,46 @@ test("counts distinct meaningful words and preserves stored order for ties", () 
   );
 });
 
-test("normalizes spelling in keys and requests without matching values", () => {
+test("normalizes spelling in keys, requests, and eligible value phrases", () => {
   assert.equal(scoreMemoryFact({ key: "favorite_color", value: "blue" }, "favourite colour"), 2);
   assert.equal(scoreMemoryFact({ key: "favourite_colour", value: "blue" }, "favorite color"), 2);
-  assert.equal(scoreMemoryFact({ key: "code_editor", value: "favorite color" }, "favourite colour"), 0);
+  assert.equal(scoreMemoryFact({ key: "code_editor", value: "favorite color" }, "favourite colour"), 1);
+});
+
+test("retrieves the color preference through the preferred-hue paraphrase", () => {
+  const fixture = memoryRetrievalCases.find(item => item.name === "paraphrased color preference");
+  assert.ok(fixture);
+  const before = structuredClone(fixture.facts);
+  assert.deepEqual(
+    selectMemoryContextFacts(fixture.facts, fixture.request).map(fact => fact.key),
+    fixture.expectedKeys,
+  );
+  assert.deepEqual(fixture.facts, before);
+});
+
+test("new aliases normalize both keys and requests without double-counting equivalent key tokens", () => {
+  assert.equal(scoreMemoryFact({ key: "preferred_hue", value: "green" }, "favorite color"), 2);
+  assert.equal(scoreMemoryFact({ key: "favorite_color", value: "green" }, "preferred hue"), 2);
+  assert.equal(scoreMemoryFact({ key: "hue_color_colour", value: "green" }, "color"), 1);
+  assert.equal(scoreMemoryFact({ key: "code_editor", value: "preferred hue" }, "favorite color"), 1);
+});
+
+test("retrieves a named entity through its complete stored value", () => {
+  const fixture = memoryRetrievalCases.find(item => item.name === "named entity mentioned through a fact value");
+  assert.ok(fixture);
+  assert.deepEqual(
+    selectMemoryContextFacts(fixture.facts, fixture.request).map(fact => fact.key),
+    fixture.expectedKeys,
+  );
+});
+
+test("scores direct value matches above inherited matches without double counting", () => {
+  const fact = { key: "test_rover", value: "Amber Kite" };
+  assert.equal(scoreMemoryFact(fact, "Describe Amber Kite"), 1);
+  assert.equal(scoreMemoryFact(fact, "Describe Amber Kite", "Describe Amber Kite"), 1);
+  assert.equal(scoreMemoryFact(fact, "Tell me more about it", "Describe Amber Kite"), 0.5);
+  assert.equal(scoreMemoryFact(fact, "Explain promises", "Describe Amber Kite"), 0);
+  assert.equal(scoreMemoryFact(fact, "Describe Amber"), 0);
 });
 
 test("recognizes teaching phrases without partial-word matches", () => {

@@ -8,12 +8,31 @@ export const selectMemoryContextFacts = (
   request: string,
   previousRequest?: string,
 ): MemoryFact[] => {
+  const retrievalText = buildMemoryRetrievalText(request, previousRequest);
+
+  const hasExplicitColorSubject =
+    tokenizeMemoryText(request).includes("color") &&
+    facts.some((fact) => {
+      return (
+        getMemoryKeyTokens(fact.key).includes("color") &&
+        hasMemorySubjectMatch(fact.key, retrievalText)
+      );
+    });
+
   const scoredFacts = facts.map((fact) => {
     return { fact, score: scoreMemoryFact(fact, request, previousRequest) };
   });
 
   const relevantFacts = scoredFacts
     .filter((scoredFact) => {
+      if (
+        hasExplicitColorSubject &&
+        getMemoryKeyTokens(scoredFact.fact.key).includes("color") &&
+        !hasMemorySubjectMatch(scoredFact.fact.key, retrievalText) &&
+        !matchesMemoryFactValue(scoredFact.fact, request)
+      )
+        return false;
+
       return scoredFact.score > 0;
     })
     .sort((a, b) => b.score - a.score)
@@ -83,6 +102,8 @@ export const isMemoryFactRelevant = (
   if (normalizedKey === "learning_preference")
     return isLearningRequest(request);
 
+  if (matchesMemoryFactValue(fact, request)) return true;
+
   return tokenizedKey.some((token) => {
     if (!ignoreTokens.includes(token)) {
       return tokenizedRequest.includes(token);
@@ -114,7 +135,7 @@ export const scoreMemoryFact = (
 
   if (!isMemoryFactRelevant(fact, retrievalText)) return 0;
 
-  const tokenizedKey = tokenizeMemoryText(fact.key);
+  const tokenizedKey = getMemoryKeyTokens(fact.key);
   const tokenizedRequest = tokenizeMemoryText(request);
   const tokenizedRetrievalText = tokenizeMemoryText(retrievalText);
 
@@ -123,18 +144,19 @@ export const scoreMemoryFact = (
   const keyTokenSet = new Set(tokenizedKey);
 
   for (const keyToken of keyTokenSet) {
-    if (ignoreTokens.includes(keyToken)) continue;
-
     if (tokenizedRequest.includes(keyToken)) currentMatches++;
     else if (tokenizedRetrievalText.includes(keyToken)) contextOnlyMatches++;
   }
+
+  if (matchesMemoryFactValue(fact, request)) currentMatches++;
+  else if (matchesMemoryFactValue(fact, retrievalText)) contextOnlyMatches++;
 
   return currentMatches + contextOnlyMatches / (contextOnlyMatches + 1);
 };
 
 export const normalizeMemoryToken = (token: string): string => {
-  if (token === "colour") token = "color";
-  if (token === "favourite") token = "favorite";
+  if (token === "colour" || token === "hue") token = "color";
+  if (token === "favourite" || token === "preferred") token = "favorite";
 
   return token;
 };
@@ -168,4 +190,67 @@ export const buildMemoryRetrievalText = (
   }
 
   return request;
+};
+
+export const containsMemoryPhrase = (
+  request: string,
+  phrase: string,
+): boolean => {
+  const tokenizedRequest = tokenizeMemoryText(request);
+  const tokenizedPhrase = tokenizeMemoryText(phrase);
+
+  if (!tokenizedPhrase.length) return false;
+
+  for (let i = 0; i <= tokenizedRequest.length - tokenizedPhrase.length; ++i) {
+    const matches = tokenizedPhrase.every((token, offset) => {
+      return token === tokenizedRequest[i + offset];
+    });
+
+    if (matches) return true;
+  }
+
+  return false;
+};
+
+export const isMemoryValueMatchEligible = (fact: MemoryFact): boolean => {
+  if (normalizeMemoryKey(fact.key) === "learning_preference") return false;
+
+  const tokenizedFactValue = tokenizeMemoryText(fact.value);
+  return tokenizedFactValue.length >= 2 && tokenizedFactValue.length <= 6;
+};
+
+export const matchesMemoryFactValue = (
+  fact: MemoryFact,
+  request: string,
+): boolean => {
+  return (
+    isMemoryValueMatchEligible(fact) &&
+    containsMemoryPhrase(request, fact.value)
+  );
+};
+
+export const getMemoryKeyTokens = (key: string): string[] => {
+  const tokens = tokenizeMemoryText(key);
+  return tokens.filter((token) => {
+    return !ignoreTokens.includes(token);
+  });
+};
+
+export const getMemorySubjectTokens = (key: string): string[] => {
+  const tokens = getMemoryKeyTokens(key);
+  return tokens.filter((token) => {
+    return token !== "color";
+  });
+};
+
+export const hasMemorySubjectMatch = (
+  key: string,
+  request: string,
+): boolean => {
+  const subjectTokens = getMemorySubjectTokens(key);
+  const tokenizedRequest = tokenizeMemoryText(request);
+
+  return subjectTokens.some((token) => {
+    return tokenizedRequest.includes(token);
+  });
 };
