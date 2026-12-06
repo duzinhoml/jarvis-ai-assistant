@@ -3,21 +3,28 @@ import { type MemoryFact, normalizeMemoryKey } from "./index.js";
 export const MAX_MEMORY_CONTEXT_FACTS = 10;
 export const MAX_MEMORY_CONTEXT_CHARACTERS = 2000;
 
+export const MEMORY_ATTRIBUTE_TOKENS = ["color", "name", "purpose"];
+
 export const selectMemoryContextFacts = (
   facts: MemoryFact[],
   request: string,
   previousRequest?: string,
 ): MemoryFact[] => {
   const retrievalText = buildMemoryRetrievalText(request, previousRequest);
+  const requestedAttributes = tokenizeMemoryText(request).filter((token) => {
+    return MEMORY_ATTRIBUTE_TOKENS.includes(token);
+  });
 
-  const hasExplicitColorSubject =
-    tokenizeMemoryText(request).includes("color") &&
-    facts.some((fact) => {
-      return (
-        getMemoryKeyTokens(fact.key).includes("color") &&
-        hasMemorySubjectMatch(fact.key, retrievalText)
-      );
-    });
+  const attributesWithExplicitSubjects = requestedAttributes.filter(
+    (attribute) => {
+      return facts.some((fact) => {
+        return (
+          getMemoryAttributeTokens(fact.key).includes(attribute) &&
+          hasMemorySubjectMatch(fact.key, retrievalText)
+        );
+      });
+    },
+  );
 
   const scoredFacts = facts.map((fact) => {
     return { fact, score: scoreMemoryFact(fact, request, previousRequest) };
@@ -25,9 +32,49 @@ export const selectMemoryContextFacts = (
 
   const relevantFacts = scoredFacts
     .filter((scoredFact) => {
+      const matchedSubjectTokens = getMatchedMemorySubjectTokens(
+        scoredFact.fact.key,
+        retrievalText,
+      );
+
+      const hasMoreSpecificSubjectMatch = facts.some((otherFact) => {
+        if (otherFact === scoredFact.fact) return false;
+
+        const otherMatchedSubjectTokens = getMatchedMemorySubjectTokens(
+          otherFact.key,
+          retrievalText,
+        );
+
+        const sharesRequestedAttribute = getMemoryAttributeTokens(
+          scoredFact.fact.key,
+        ).some((attribute) => {
+          if (
+            requestedAttributes.includes(attribute) &&
+            getMemoryAttributeTokens(otherFact.key).includes(attribute)
+          )
+            return true;
+        });
+
+        return (
+          sharesRequestedAttribute &&
+          isStrictTokenSubset(matchedSubjectTokens, otherMatchedSubjectTokens)
+        );
+      });
+
+      const hasConflictingAttribute: boolean = getMemoryAttributeTokens(
+        scoredFact.fact.key,
+      ).some((attribute) => {
+        return attributesWithExplicitSubjects.includes(attribute);
+      });
+
       if (
-        hasExplicitColorSubject &&
-        getMemoryKeyTokens(scoredFact.fact.key).includes("color") &&
+        hasMoreSpecificSubjectMatch &&
+        !matchesMemoryFactValue(scoredFact.fact, request)
+      )
+        return false;
+
+      if (
+        hasConflictingAttribute &&
         !hasMemorySubjectMatch(scoredFact.fact.key, retrievalText) &&
         !matchesMemoryFactValue(scoredFact.fact, request)
       )
@@ -239,7 +286,7 @@ export const getMemoryKeyTokens = (key: string): string[] => {
 export const getMemorySubjectTokens = (key: string): string[] => {
   const tokens = getMemoryKeyTokens(key);
   return tokens.filter((token) => {
-    return token !== "color";
+    return !MEMORY_ATTRIBUTE_TOKENS.includes(token);
   });
 };
 
@@ -247,10 +294,39 @@ export const hasMemorySubjectMatch = (
   key: string,
   request: string,
 ): boolean => {
+  return getMatchedMemorySubjectTokens(key, request).length > 0;
+};
+
+export const getMemoryAttributeTokens = (key: string): string[] => {
+  const tokens = getMemoryKeyTokens(key);
+  return tokens.filter((token) => {
+    return MEMORY_ATTRIBUTE_TOKENS.includes(token);
+  });
+};
+
+export const getMatchedMemorySubjectTokens = (
+  key: string,
+  request: string,
+): string[] => {
   const subjectTokens = getMemorySubjectTokens(key);
   const tokenizedRequest = tokenizeMemoryText(request);
 
-  return subjectTokens.some((token) => {
+  return subjectTokens.filter((token) => {
     return tokenizedRequest.includes(token);
   });
+};
+
+export const isStrictTokenSubset = (
+  tokens: string[],
+  otherTokens: string[],
+): boolean => {
+  const tokenSet = new Set(tokens);
+  const otherTokenSet = new Set(otherTokens);
+
+  return (
+    tokenSet.size < otherTokenSet.size &&
+    [...tokenSet].every((token) => {
+      return otherTokenSet.has(token);
+    })
+  );
 };

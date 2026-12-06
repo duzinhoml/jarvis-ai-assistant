@@ -195,7 +195,9 @@ Supported follow-up prefixes are `what color is it`, `what about its`, `how abou
 
 Ordinary fact scores are `currentMatches + contextOnlyMatches / (contextOnlyMatches + 1)`. Each distinct meaningful key word contributes once; an eligible complete value match contributes one additional match, counted in the current request or inherited context, never both. Current-question matches take priority over any number of inherited-only matches. Zero-score facts are excluded; positive scores sort highest first, with stored order breaking ties. Scores are recalculated per conversational request and are not saved.
 
-For current color requests, selection checks whether a stored color fact has a subject token matching the retrieval text, including supported previous-request context. If so, other color facts without a matching subject are excluded unless their eligible value phrase appears in the current request. Subject tokens are meaningful key tokens other than `color`. This separates rover color from favorite color in the tested cases; it is a color-specific heuristic, not general entity resolution.
+Subject filtering recognizes the attribute tokens `color`, `name`, and `purpose` in the current request. Subject tokens are meaningful key tokens other than these attributes. For each requested attribute with a recognized subject in the retrieval text, selection excludes facts of that attribute with no subject match, unless their eligible complete value phrase appears in the current request. Supported follow-ups can use the bounded previous-request context.
+
+For competing facts sharing a requested attribute, a subject match is also excluded when its matched-token set is a strict subset of another fact's matched-token set, with the same explicit-value exception. For example, a request for a test rover's name matches `test` and `rover` in `test_rover_name`, so a `test_boat_name` match on only `test` is excluded. Distinct matches can coexist for comparisons. This is a lexical heuristic, not general entity resolution; ambiguous requests can retain multiple candidates rather than choosing a subject.
 
 Selection walks that ranking and accepts up to **10 facts** within **2,000 JavaScript string-length units** of serialized JSON. Facts that do not fit are skipped so smaller useful facts can still be selected, including beyond the first ten candidates. The full store is unchanged. JSON escaping and punctuation count toward the budget; the wrapper and system prompt do not. This is not a token limit or optimal packing algorithm.
 
@@ -205,7 +207,7 @@ The selected snapshot is wrapped as untrusted reference data in a request-only m
 
 Apple Music controls require an explicit target, such as “Jarvis, pause Apple Music.” They do not control the YouTube study playlist or other players.
 
-To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **308 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
+To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **319 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
 
 ```bash
 swift native/audio/main.swift --test-streaming-buffer
@@ -300,6 +302,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Bypass model classification for eligible explanation and teaching requests with conservative action/subject exclusions (Milestone 18).
 - [x] Extend conversational shortcuts to six general-question openings with personal, saved-memory, and status exclusions (Milestone 19).
 - [x] Improve memory retrieval with paraphrase aliases, bounded complete-value matching, and color-subject filtering for direct requests and supported follow-ups (Milestone 20).
+- [x] Extend subject filtering to color, name, and purpose, including weaker shared-token matches, comparisons, and supported follow-ups (Milestone 21).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 
