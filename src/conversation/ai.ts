@@ -5,7 +5,7 @@ import {
   MAX_CONTEXT_TURNS,
   MAX_CONTEXT_CHARACTERS,
 } from "./index.js";
-import { buildMemoryContext, type MemoryFact } from "../memory/index.js";
+import { retrieveMemoryContext, type MemoryFact } from "../memory/index.js";
 import {
   readResponseDeltas,
   type StreamingResponseState,
@@ -39,11 +39,22 @@ export const processMessage = async (
     ? lastUserMessage.content
     : undefined;
 
-  const memoryContext = buildMemoryContext(
+  const memoryRetrieval = retrieveMemoryContext(
     memoryFacts,
     userInput,
     previousRequest,
   );
+
+  if (process.env.JARVIS_MEMORY_DEBUG === "true") {
+    console.log("[memory-retrieval]", {
+      selectedCount: memoryRetrieval.selectedFacts.length,
+      decisions: memoryRetrieval.decisions,
+    });
+  }
+
+  const memoryContext = memoryRetrieval.selectedFacts.length
+    ? JSON.stringify(memoryRetrieval.selectedFacts)
+    : undefined;
 
   const requestMessages: Message[] = [...conversationHistory];
   if (memoryContext) {

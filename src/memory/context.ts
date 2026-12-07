@@ -1,15 +1,21 @@
 import { type MemoryFact, normalizeMemoryKey } from "./index.js";
+import {
+  type MemoryRetrievalResult,
+  type MemoryRetrievalDecision,
+} from "./types.js";
 
 export const MAX_MEMORY_CONTEXT_FACTS = 10;
 export const MAX_MEMORY_CONTEXT_CHARACTERS = 2000;
 
 export const MEMORY_ATTRIBUTE_TOKENS = ["color", "name", "purpose"];
 
-export const selectMemoryContextFacts = (
+export const retrieveMemoryContext = (
   facts: MemoryFact[],
   request: string,
   previousRequest?: string,
-): MemoryFact[] => {
+): MemoryRetrievalResult => {
+  const decisions: MemoryRetrievalDecision[] = [];
+
   const retrievalText = buildMemoryRetrievalText(request, previousRequest);
   const requestedAttributes = tokenizeMemoryText(request).filter((token) => {
     return MEMORY_ATTRIBUTE_TOKENS.includes(token);
@@ -32,6 +38,16 @@ export const selectMemoryContextFacts = (
 
   const relevantFacts = scoredFacts
     .filter((scoredFact) => {
+      if (scoredFact.score <= 0) {
+        decisions.push({
+          key: scoredFact.fact.key,
+          score: scoredFact.score,
+          reason: "no_match",
+        });
+
+        return false;
+      }
+
       const matchedSubjectTokens = getMatchedMemorySubjectTokens(
         scoredFact.fact.key,
         retrievalText,
@@ -68,36 +84,77 @@ export const selectMemoryContextFacts = (
       });
 
       if (
-        hasMoreSpecificSubjectMatch &&
-        !matchesMemoryFactValue(scoredFact.fact, request)
-      )
-        return false;
-
-      if (
         hasConflictingAttribute &&
         !hasMemorySubjectMatch(scoredFact.fact.key, retrievalText) &&
         !matchesMemoryFactValue(scoredFact.fact, request)
-      )
+      ) {
+        decisions.push({
+          key: scoredFact.fact.key,
+          score: scoredFact.score,
+          reason: "subject_mismatch",
+        });
+
         return false;
+      }
+
+      if (
+        hasMoreSpecificSubjectMatch &&
+        !matchesMemoryFactValue(scoredFact.fact, request)
+      ) {
+        decisions.push({
+          key: scoredFact.fact.key,
+          score: scoredFact.score,
+          reason: "weaker_subject_match",
+        });
+
+        return false;
+      }
 
       return scoredFact.score > 0;
     })
-    .sort((a, b) => b.score - a.score)
-    .map((scoredFact) => {
-      return scoredFact.fact;
-    });
+    .sort((a, b) => b.score - a.score);
 
   const selectedFacts: MemoryFact[] = [];
 
-  for (const fact of relevantFacts) {
-    if (selectedFacts.length >= MAX_MEMORY_CONTEXT_FACTS) break;
+  for (const scoredFact of relevantFacts) {
+    const fact = scoredFact.fact;
+
+    if (selectedFacts.length >= MAX_MEMORY_CONTEXT_FACTS) {
+      decisions.push({
+        key: fact.key,
+        score: scoredFact.score,
+        reason: "fact_limit",
+      });
+
+      continue;
+    }
 
     const tempFacts = [...selectedFacts, fact];
-    if (JSON.stringify(tempFacts).length <= MAX_MEMORY_CONTEXT_CHARACTERS)
+    if (JSON.stringify(tempFacts).length <= MAX_MEMORY_CONTEXT_CHARACTERS) {
       selectedFacts.push(fact);
+      decisions.push({
+        key: fact.key,
+        score: scoredFact.score,
+        reason: "selected",
+      });
+    } else {
+      decisions.push({
+        key: fact.key,
+        score: scoredFact.score,
+        reason: "character_budget",
+      });
+    }
   }
 
-  return selectedFacts;
+  return { selectedFacts, decisions };
+};
+
+export const selectMemoryContextFacts = (
+  facts: MemoryFact[],
+  request: string,
+  previousRequest?: string,
+): MemoryFact[] => {
+  return retrieveMemoryContext(facts, request, previousRequest).selectedFacts;
 };
 
 export const buildMemoryContext = (
@@ -204,6 +261,8 @@ export const scoreMemoryFact = (
 export const normalizeMemoryToken = (token: string): string => {
   if (token === "colour" || token === "hue") token = "color";
   if (token === "favourite" || token === "preferred") token = "favorite";
+  if (token === "rovers") token = "rover";
+  if (token === "boats") token = "boat";
 
   return token;
 };

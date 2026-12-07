@@ -2,6 +2,9 @@ import {
   type MemoryFact,
   type MemoryFile,
   type MemoryCommand,
+  type MemoryRetrievalReason,
+  type MemoryRetrievalDecision,
+  type MemoryRetrievalResult,
 } from "./types.js";
 import { isMemoryFact, isMemoryFile, isMemoryCommand } from "./validation.js";
 import { normalizeMemoryKey } from "./keys.js";
@@ -11,12 +14,19 @@ import {
   removeMemoryFact,
 } from "./operations.js";
 import { loadMemoryFile, saveMemoryFile } from "./storage.js";
-import { buildMemoryContext, selectMemoryContextFacts } from "./context.js";
+import {
+  buildMemoryContext,
+  selectMemoryContextFacts,
+  retrieveMemoryContext,
+} from "./context.js";
 
 export {
   type MemoryFact,
   type MemoryFile,
   type MemoryCommand,
+  type MemoryRetrievalReason,
+  type MemoryRetrievalDecision,
+  type MemoryRetrievalResult,
   isMemoryFact,
   isMemoryFile,
   isMemoryCommand,
@@ -28,4 +38,5 @@ export {
   saveMemoryFile,
   buildMemoryContext,
   selectMemoryContextFacts,
+  retrieveMemoryContext,
 };

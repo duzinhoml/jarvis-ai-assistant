@@ -205,9 +205,13 @@ Retrieval remains lexical: it does not resolve general synonyms or ambiguous pro
 
 The selected snapshot is wrapped as untrusted reference data in a request-only message before the user's actual request. It is not appended to conversation history. Current requests override stored preferences; updates and forgetting affect subsequent snapshots. Completed answers can still mention facts and remain in history until cleared. Prompt boundaries reduce instruction confusion but do not guarantee resistance to arbitrary embedded instructions. Semantic key matching and command-payload extraction remain model-dependent.
 
+Optional retrieval diagnostics are enabled only by `JARVIS_MEMORY_DEBUG=true`. For example, start with `JARVIS_HISTORY_ENABLED=false JARVIS_MEMORY_DEBUG=true npx tsx src/main.ts`. Each conversational retrieval logs `[memory-retrieval]` with `selectedCount` and decisions containing only the fact key, score, and reason: `selected`, `no_match`, `subject_mismatch`, `weaker_subject_match`, `fact_limit`, or `character_budget`. Fact values and request text are not included in this report; keys themselves can still contain personal information. Diagnostics are disabled by default and do not cover explicit recall/list command branches. The report follows processing order rather than original fact order.
+
+Retrieval explicitly normalizes `rovers` to `rover` and `boats` to `boat` to handle observed plural/possessive transcription variants. This is not general stemming. Subject filtering still applies only to requested supported attributes: a rover-name request may exclude the boat name while retaining a boat-purpose fact matching the shared word `test`.
+
 Apple Music controls require an explicit target, such as “Jarvis, pause Apple Music.” They do not control the YouTube study playlist or other players.
 
-To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **319 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
+To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **325 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
 
 ```bash
 swift native/audio/main.swift --test-streaming-buffer
@@ -303,6 +307,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Extend conversational shortcuts to six general-question openings with personal, saved-memory, and status exclusions (Milestone 19).
 - [x] Improve memory retrieval with paraphrase aliases, bounded complete-value matching, and color-subject filtering for direct requests and supported follow-ups (Milestone 20).
 - [x] Extend subject filtering to color, name, and purpose, including weaker shared-token matches, comparisons, and supported follow-ups (Milestone 21).
+- [x] Add opt-in retrieval decision diagnostics and explicit rover/boat plural aliases (Milestone 22).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 
