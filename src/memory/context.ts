@@ -17,6 +17,15 @@ export const retrieveMemoryContext = (
   const decisions: MemoryRetrievalDecision[] = [];
 
   const retrievalText = buildMemoryRetrievalText(request, previousRequest);
+
+  const subjectMatchCandidates = facts
+    .filter((fact) => {
+      return getMemoryAttributeTokens(fact.key).length;
+    })
+    .map((fact) => {
+      return getMatchedMemorySubjectTokens(fact.key, retrievalText);
+    });
+
   const requestedAttributes = tokenizeMemoryText(request).filter((token) => {
     return MEMORY_ATTRIBUTE_TOKENS.includes(token);
   });
@@ -52,6 +61,18 @@ export const retrieveMemoryContext = (
         scoredFact.fact.key,
         retrievalText,
       );
+
+      const hasStrongerSubjectCandidate = subjectMatchCandidates.some(
+        (candidateTokens) => {
+          return isStrictTokenSubset(matchedSubjectTokens, candidateTokens);
+        },
+      );
+
+      const hasUnmatchedSubjectToken = getMemorySubjectTokens(
+        scoredFact.fact.key,
+      ).some((subjectToken) => {
+        return !matchedSubjectTokens.includes(subjectToken);
+      });
 
       const hasMoreSpecificSubjectMatch = facts.some((otherFact) => {
         if (otherFact === scoredFact.fact) return false;
@@ -92,6 +113,21 @@ export const retrieveMemoryContext = (
           key: scoredFact.fact.key,
           score: scoredFact.score,
           reason: "subject_mismatch",
+        });
+
+        return false;
+      }
+
+      if (
+        getMemoryAttributeTokens(scoredFact.fact.key).length &&
+        hasStrongerSubjectCandidate &&
+        hasUnmatchedSubjectToken &&
+        !matchesMemoryFactValue(scoredFact.fact, request)
+      ) {
+        decisions.push({
+          key: scoredFact.fact.key,
+          score: scoredFact.score,
+          reason: "weaker_subject_match",
         });
 
         return false;
