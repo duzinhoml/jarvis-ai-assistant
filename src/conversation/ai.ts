@@ -26,6 +26,7 @@ export const processMessage = async (
   memoryFacts: MemoryFact[] = [],
   signal?: AbortSignal,
   onPlaybackRequested?: () => void,
+  memorySubjectRequest?: string | null,
 ): Promise<ConversationTurn | null> => {
   if (signal?.aborted) return null;
 
@@ -39,10 +40,15 @@ export const processMessage = async (
     ? lastUserMessage.content
     : undefined;
 
+  const retrievalSubjectRequest =
+    memorySubjectRequest === undefined
+      ? previousRequest
+      : (memorySubjectRequest ?? undefined);
+
   const memoryRetrieval = retrieveMemoryContext(
     memoryFacts,
     userInput,
-    previousRequest,
+    retrievalSubjectRequest,
   );
 
   if (process.env.JARVIS_MEMORY_DEBUG === "true") {

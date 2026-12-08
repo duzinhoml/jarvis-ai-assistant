@@ -30,6 +30,13 @@ export const retrieveMemoryContext = (
     return MEMORY_ATTRIBUTE_TOKENS.includes(token);
   });
 
+  const hasUnresolvedMemorySubject =
+    hasMemoryPronounReference(request) &&
+    requestedAttributes.length > 0 &&
+    !subjectMatchCandidates.some((candidateTokens) => {
+      return candidateTokens.length > 0;
+    });
+
   const attributesWithExplicitSubjects = requestedAttributes.filter(
     (attribute) => {
       return facts.some((fact) => {
@@ -54,6 +61,19 @@ export const retrieveMemoryContext = (
           reason: "no_match",
         });
 
+        return false;
+      }
+
+      if (
+        hasUnresolvedMemorySubject &&
+        getMemoryAttributeTokens(scoredFact.fact.key).length &&
+        !matchesMemoryFactValue(scoredFact.fact, request)
+      ) {
+        decisions.push({
+          key: scoredFact.fact.key,
+          score: scoredFact.score,
+          reason: "unresolved_subject",
+        });
         return false;
       }
 
@@ -424,4 +444,36 @@ export const isStrictTokenSubset = (
       return otherTokenSet.has(token);
     })
   );
+};
+
+export const getNextMemorySubjectRequest = (
+  request: string,
+  currentSubjectRequest?: string,
+): string | undefined => {
+  if (isMemoryFollowUpRequest(request)) return currentSubjectRequest;
+
+  const trimmedRequest = request.trim().slice(0, 500);
+  return trimmedRequest.length ? trimmedRequest : undefined;
+};
+
+export const hasMemoryPronounReference = (request: string): boolean => {
+  const pronouns = [
+    "it",
+    "its",
+    "he",
+    "him",
+    "his",
+    "she",
+    "her",
+    "hers",
+    "they",
+    "them",
+    "their",
+    "theirs",
+  ];
+
+  const tokenizedRequest = tokenizeMemoryText(request);
+  return pronouns.some((pronoun) => {
+    return tokenizedRequest.includes(pronoun);
+  });
 };

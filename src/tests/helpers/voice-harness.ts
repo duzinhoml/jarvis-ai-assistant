@@ -15,11 +15,16 @@ import { waitForAbort } from "./request-harness.js";
 
 type ConversationCall = {
   input: string;
+  history: { role: "user" | "assistant" | "system"; content: string }[];
+  facts: memory.MemoryFact[];
+  memorySubjectRequest: string | null | undefined;
   signal: AbortSignal | undefined;
   onSpeaking: (() => boolean) | undefined;
   onPlaybackRequested: (() => void) | undefined;
 };
 type Options = {
+  speak?: (text: string) => Promise<boolean>;
+  memoryFacts?: memory.MemoryFact[];
   sendNative?: (command: NativePlaybackCommand) => Promise<void>;
   classify?: (input: string, signal?: AbortSignal) => Promise<ClassificationResult>;
   conversation?: (call: ConversationCall) => Promise<ConversationTurn | null>;
@@ -94,14 +99,15 @@ export async function voiceHarness(options: Options = {}) {
       selectRecentTurns: () => [],
       processMessage: async (
         input: string,
-        _history: unknown,
+        history: ConversationCall["history"],
         onSpeaking: (() => boolean) | undefined,
         _isCurrent: unknown,
-        _facts: unknown,
+        facts: memory.MemoryFact[],
         signal?: AbortSignal,
         onPlaybackRequested?: () => void,
+        memorySubjectRequest?: string | null,
       ) => {
-        const call = { input, signal, onSpeaking, onPlaybackRequested };
+        const call = { input, history, facts, memorySubjectRequest, signal, onSpeaking, onPlaybackRequested };
         conversations.push(call);
         return options.conversation ? options.conversation(call) : waitForAbort(signal);
       },
@@ -125,7 +131,7 @@ export async function voiceHarness(options: Options = {}) {
       speak: async (text: string, onPlaybackRequested?: () => void) => {
         spoken.push(text);
         onPlaybackRequested?.();
-        return true;
+        return options.speak ? options.speak(text) : true;
       },
       stopKokoroPlayback: () => { stopCalls++; },
       shutdownKokoroWorker: async () => { workerShutdowns++; },
@@ -151,7 +157,7 @@ export async function voiceHarness(options: Options = {}) {
     "node:perf_hooks": { performance: { now: () => now } },
     "../memory/index.js": {
       ...memory,
-      loadMemoryFile: async () => ({ version: 1, facts: [] }),
+      loadMemoryFile: async () => ({ version: 1, facts: structuredClone(options.memoryFacts ?? []) }),
       saveMemoryFile: async () => { throw new Error("Unexpected memory write"); },
     },
   };

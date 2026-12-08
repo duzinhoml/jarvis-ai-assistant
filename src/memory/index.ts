@@ -18,6 +18,7 @@ import {
   buildMemoryContext,
   selectMemoryContextFacts,
   retrieveMemoryContext,
+  getNextMemorySubjectRequest,
 } from "./context.js";
 
 export {
@@ -39,4 +40,5 @@ export {
   buildMemoryContext,
   selectMemoryContextFacts,
   retrieveMemoryContext,
+  getNextMemorySubjectRequest,
 };

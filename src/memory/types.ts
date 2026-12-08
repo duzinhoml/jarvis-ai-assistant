@@ -20,7 +20,8 @@ export type MemoryRetrievalReason =
   | "weaker_subject_match"
   | "subject_mismatch"
   | "fact_limit"
-  | "character_budget";
+  | "character_budget"
+  | "unresolved_subject";
 
 export type MemoryRetrievalDecision = {
   key: string;

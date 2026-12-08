@@ -38,14 +38,15 @@ import VADBuilder, { VADMode, VADEvent } from "@ozymandiasthegreat/vad";
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
 import {
+  type MemoryCommand,
+  type MemoryFact,
+  type MemoryFile,
   findMemoryFact,
   loadMemoryFile,
   removeMemoryFact,
   saveMemoryFile,
   upsertMemoryFact,
-  type MemoryCommand,
-  type MemoryFact,
-  type MemoryFile,
+  getNextMemorySubjectRequest,
 } from "../memory/index.js";
 import { performance } from "node:perf_hooks";
 
@@ -571,11 +572,13 @@ export const startVoiceController = async (): Promise<void> => {
   }
 
   let lastCommand: LocalCommand | null = null;
+  let memorySubjectRequest: string | undefined = undefined;
 
   const resetConversationHistory = (): void => {
     savedHistory.turns.length = 0;
     conversationHistory.splice(1);
     lastCommand = null;
+    memorySubjectRequest = undefined;
   };
 
   const clearConversationHistory = async (): Promise<boolean> => {
@@ -890,7 +893,20 @@ export const startVoiceController = async (): Promise<void> => {
           lastCommand = classification.command;
 
         console.log(`J.A.R.V.I.S.: ${commandResponse}`);
-        await speak(commandResponse, reportFirstPlaybackRequested);
+        const speechCompleted = await speak(
+          commandResponse,
+          reportFirstPlaybackRequested,
+        );
+        if (
+          !speechCompleted ||
+          commandSessionId !== sessionId ||
+          isShuttingDown ||
+          requestController.signal.aborted
+        ) {
+          return;
+        }
+
+        memorySubjectRequest = undefined;
       } else if (classification.status === "MEMORY") {
         state = "SPEAKING";
         console.log("JARVIS is speaking...");
@@ -904,7 +920,31 @@ export const startVoiceController = async (): Promise<void> => {
         lastCommand = null;
 
         console.log(`J.A.R.V.I.S.: ${commandResponse}`);
-        await speak(commandResponse, reportFirstPlaybackRequested);
+        const speechCompleted = await speak(
+          commandResponse,
+          reportFirstPlaybackRequested,
+        );
+        if (
+          !speechCompleted ||
+          commandSessionId !== sessionId ||
+          isShuttingDown ||
+          requestController.signal.aborted
+        ) {
+          return;
+        }
+
+        if (classification.command.action === "recall") {
+          const memoryFact = findMemoryFact(
+            savedMemory.facts,
+            classification.command.key,
+          );
+
+          memoryFact
+            ? (memorySubjectRequest = memoryFact.key.slice(0, 500))
+            : (memorySubjectRequest = undefined);
+        } else {
+          memorySubjectRequest = undefined;
+        }
       } else if (classification.status === "NONE") {
         if (commandSessionId === sessionId) lastCommand = null;
 
@@ -930,9 +970,23 @@ export const startVoiceController = async (): Promise<void> => {
           [...savedMemory.facts],
           requestController.signal,
           reportFirstPlaybackRequested,
+          memorySubjectRequest ?? null,
         );
 
         if (completedTurn !== null) {
+          if (
+            commandSessionId !== sessionId ||
+            isShuttingDown ||
+            requestController.signal.aborted
+          ) {
+            return;
+          }
+
+          memorySubjectRequest = getNextMemorySubjectRequest(
+            cleanedTranscription,
+            memorySubjectRequest,
+          );
+
           savedHistory.turns.push(completedTurn);
           await queueHistorySave();
         }
