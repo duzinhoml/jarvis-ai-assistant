@@ -16,7 +16,7 @@ The long-term goal is to develop an increasingly autonomous assistant with conte
 
 ### Implemented
 
-- **AI Conversations:** Generate responses with OpenAI `gpt-6.1-terra`, with local Ollama `qwen3:1.7b` fallback for connection failures, rate limits, and server errors.
+- **AI Conversations:** Generate responses with OpenAI `gpt-6-luna`, with local Ollama `qwen3:1.7b` fallback for connection failures, rate limits, and server errors.
 - **Voice Activation:** Begin requests with “Jarvis,” “Hey Jarvis,” or “Hi Jarvis,” detected through local Whisper transcription.
 - **Terminal Feedback:** Display listening states, transcriptions, responses, and errors in the terminal.
 - **Text-to-Speech:** Use ElevenLabs `eleven_v4` for primary speech. Native conversational playback streams 24 kHz PCM as it arrives; local-command replies and file-only backends use WAV playback. Kokoro remains a local fallback before playback starts, with `say` available on supported WAV failure paths.
@@ -24,7 +24,7 @@ The long-term goal is to develop an increasingly autonomous assistant with conte
 - **Request Cancellation:** Share a per-command abort signal across primary and fallback model requests, cancelling obsolete work on session invalidation or shutdown without cancellation error speech.
 - **Speech Recording:** Capture microphone input through native VoiceProcessingIO and stream 16 kHz mono Int16 PCM to TypeScript, with SoX available as a manual fallback.
 - **Speech Recognition:** Transcribe recorded audio using Whisper.
-- **Faster First Speech:** Stream OpenAI text into complete spoken sentences, use low reasoning effort, and report first-text and first-playback timings. Command-end silence is currently 900 ms.
+- **Faster First Speech:** Stream OpenAI text into complete spoken sentences, use low reasoning effort, and report first-text and first-playback timings. Command-end silence is currently 720 ms.
 - **Voice Activity Detection (VAD):** Detect speech and silence with WebRTC VAD and use listening timeouts to process requests.
 - **Intent Classification:** Route exact common commands and eligible explanation, teaching, and general-question requests locally before using OpenAI with Ollama fallback for other wording, retaining validation and limited previous-command context.
 - **macOS Integration:** Open Safari, Chrome, Visual Studio Code, and Finder. Retrieve the current time, date, and battery status.
@@ -78,7 +78,7 @@ The long-term goal is to develop an increasingly autonomous assistant with conte
 - macOS
 - Node.js and npm
 - Swift toolchain with the `Synchronization` module (used by the native audio backend)
-- OpenAI API access to `gpt-6.1-terra`
+- OpenAI API access to `gpt-6-luna` for conversation and `gpt-6.1-terra` for classification
 - Ollama and its downloaded model for local fallback
 - SoX
 - Whisper.cpp
@@ -215,7 +215,7 @@ Retrieval explicitly normalizes `rovers` to `rover` and `boats` to `boat` to han
 
 Apple Music controls require an explicit target, such as “Jarvis, pause Apple Music.” They do not control the YouTube study playlist or other players.
 
-To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **347 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
+To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **351 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
 
 ```bash
 swift native/audio/main.swift --test-streaming-buffer
@@ -229,7 +229,7 @@ JARVIS is being developed around several core responsibilities:
 
 ### Conversational AI
 
-Processes natural-language input, manages recent conversational context, and generates responses through OpenAI's Responses API using `gpt-6.1-terra`, low reasoning effort, and `store: false`. Conversation uses streamed text deltas so complete sentences can reach speech before the full answer finishes generating. The request contains the current system prompt, bounded history, selected saved facts when relevant, and the current user message. `src/conversation/history.ts` validates the versioned archive. New pairs enter history only after confirmed model completion, successful speech, and a current, uncancelled session.
+Processes natural-language input, manages recent conversational context, and generates responses through OpenAI's Responses API using `gpt-6-luna`, low reasoning effort, and `store: false`. Conversation uses streamed text deltas so complete sentences can reach speech before the full answer finishes generating. The request contains the current system prompt, bounded history, selected saved facts when relevant, and the current user message. `src/conversation/history.ts` validates the versioned archive. New pairs enter history only after confirmed model completion, successful speech, and a current, uncancelled session.
 
 Both OpenAI clients use a 30-second timeout with SDK retries disabled. Connection errors (including timeouts), HTTP 429, and HTTP 5xx permit Ollama fallback before playback starts; an answer is not restarted after partial playback. Authentication/configuration errors, incomplete OpenAI responses, and empty conversational output do not trigger fallback. Streamed responses require an explicit completed event with status `completed`; unfinished answers are not saved. The SDK stream controller is aborted when the speech attempt exits. Local fallback requests also have 30-second abort signals; classification uses `/api/generate`, and conversation uses `/api/chat`. Classification and conversation are separate stages, so their timeouts can accumulate. These are not a single end-to-end deadline.
 
@@ -257,7 +257,7 @@ SoX mode retains `afplay` playback. The speech wrapper uses `say` for supported 
 
 ### Speech Timing
 
-`transcription` and `classification` measure individual stages. `request_to_first_text_delta` starts at the conversational OpenAI request and ends at its first nonempty text delta. `processing_to_first_speech_text` measures PROCESSING to the first complete sentence; `processing_to_first_playback_request` measures PROCESSING to the first audio submission. Their difference isolates opening-audio preparation. These are playback-request timings, not exact audible onset, and exclude the 900 ms command-end silence threshold.
+`transcription` and `classification` measure individual stages. `request_to_first_text_delta` starts at the conversational OpenAI request and ends at its first nonempty text delta. `processing_to_first_speech_text` measures PROCESSING to the first complete sentence; `processing_to_first_playback_request` measures PROCESSING to the first audio submission. Their difference isolates opening-audio preparation. These PROCESSING-relative timings exclude the 720 ms command-end silence threshold. `request_to_stream_open` measures the API call until the SDK stream is obtained; the existing first-text timer also includes client setup. `last_observed_voice_to_processing` and `last_observed_voice_to_first_playback_request` include the wait after the last VAD voice frame observed while LISTENING. These use batched audio receipt timestamps, not exact microphone speech-end or audible-onset timestamps. They are omitted if no command speech frame was observed after entering LISTENING; wake acceptance and listening reset clear the timestamp, and each processing request snapshots its own value.
 
 In a user-run two-request comparison per mode, WAV preparation averaged **1245 ms** versus **657 ms** for PCM (about **47% lower**). PROCESSING-to-first-playback averaged **4762 ms** versus **3521 ms**. The latter also includes varying classification/generation latency, and the generated sentences differed; this is a small live sample, not a controlled benchmark or latency guarantee. Further latency work remains under development.
 
@@ -314,6 +314,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Add opt-in retrieval decision diagnostics and explicit rover/boat plural aliases (Milestone 22).
 - [x] Filter weaker unrelated subject matches across recognized attributes while preserving comparisons and explicit value references (Milestone 23).
 - [x] Preserve bounded session retrieval context across consecutive follow-ups and explicit recall, with topic replacement, completion/reset guards, and unresolved-pronoun filtering (Milestone 24).
+- [x] Review latency, add stream-open/observed-voice timing, reduce the endpoint to 720 ms, and select Luna for conversation after sampled latency and quality checks (Milestone 25).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 

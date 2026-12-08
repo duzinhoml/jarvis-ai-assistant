@@ -199,9 +199,13 @@ export async function voiceHarness(options: Options = {}) {
     for (const tick of intervals) if (!clearedIntervals.has(tick)) tick();
     await flushVoiceTasks();
   }
-  async function finishCommand(transcript: string) {
+  async function finishCommand(transcript: string, silentFrames = 30) {
     commandTranscripts.push(transcript);
-    child.stdout.emit("data", Buffer.alloc(960 * 30));
+    child.stdout.emit("data", Buffer.alloc(960 * silentFrames));
+    await flushVoiceTasks();
+  }
+  async function feedSilence(silentFrames: number) {
+    child.stdout.emit("data", Buffer.alloc(960 * silentFrames));
     await flushVoiceTasks();
   }
   async function startCommand(text: string) {
@@ -216,7 +220,7 @@ export async function voiceHarness(options: Options = {}) {
 
   return {
     logs, errors, spoken, executed, classifications, conversations, snapshots, files,
-    checkWake, finishCommand, startCommand, shutdown,
+    checkWake, finishCommand, feedSilence, feedVoice, startCommand, shutdown,
     stopCalls: () => stopCalls,
     workerShutdowns: () => workerShutdowns,
     advanceTime: (milliseconds: number) => { now += milliseconds; },

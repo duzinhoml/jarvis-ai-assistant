@@ -151,9 +151,11 @@ export const processMessage = async (
       maxRetries: 0,
     });
 
+    const modelRequestedAt = performance.now();
+
     const response = await openai.responses.create(
       {
-        model: "gpt-6.1-terra",
+        model: "gpt-6-luna",
         input: requestMessages,
         store: false,
         stream: true,
@@ -163,6 +165,11 @@ export const processMessage = async (
     );
 
     try {
+      console.log("[generation-latency]", {
+        stage: "request_to_stream_open",
+        durationMs: Math.round(performance.now() - modelRequestedAt),
+      });
+
       const deltas = trackResponseDeltas(response);
       const streamSpeech = await speakStream(
         prepareSpeechSentences(deltas),

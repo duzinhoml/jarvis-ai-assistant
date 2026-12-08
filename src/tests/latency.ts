@@ -11,6 +11,52 @@ function timings(logs: unknown[][], stage: string): Timing[] {
     .filter(event => event.stage === stage);
 }
 
+test("observed-voice timings include endpoint waiting and report playback once", async () => {
+  const harness = await voiceHarness();
+  try {
+    await harness.checkWake("Jarvis");
+    harness.feedVoice();
+    harness.advanceTime(720);
+    await harness.finishCommand("Explain memory", 24);
+    assert.equal(timings(harness.logs, "last_observed_voice_to_processing")[0]?.durationMs, 720);
+    const call = harness.conversations[0];
+    assert.ok(call?.onPlaybackRequested);
+    harness.advanceTime(200);
+    call.onPlaybackRequested();
+    harness.advanceTime(100);
+    call.onPlaybackRequested();
+    const events = timings(harness.logs, "last_observed_voice_to_first_playback_request");
+    assert.equal(events.length, 1);
+    assert.equal(events[0]?.durationMs, 920);
+    assert.equal(timings(harness.logs, "processing_to_first_playback_request")[0]?.durationMs, 200);
+  } finally { await harness.shutdown(); }
+});
+
+test("unknown observed speech time is omitted rather than estimated", async () => {
+  const harness = await voiceHarness();
+  try {
+    await harness.startCommand("what time is it?");
+    assert.equal(timings(harness.logs, "last_observed_voice_to_processing").length, 0);
+    assert.equal(timings(harness.logs, "last_observed_voice_to_first_playback_request").length, 0);
+  } finally { await harness.shutdown(); }
+});
+
+test("superseded requests cannot report observed-voice playback timings", async () => {
+  const harness = await voiceHarness();
+  try {
+    await harness.checkWake("Jarvis");
+    harness.feedVoice();
+    harness.advanceTime(720);
+    await harness.finishCommand("Explain memory", 24);
+    const call = harness.conversations[0];
+    assert.ok(call?.onPlaybackRequested);
+    await harness.checkWake("Jarvis, stop");
+    call.onPlaybackRequested();
+    assert.equal(timings(harness.logs, "last_observed_voice_to_first_playback_request").length, 0);
+    await harness.finishCommand("stop");
+  } finally { await harness.shutdown(); }
+});
+
 test("conversation forwards the playback observer without changing the saved answer", async () => {
   const harness = requestHarness();
   const history: { role: "user" | "assistant" | "system"; content: string }[] = [];

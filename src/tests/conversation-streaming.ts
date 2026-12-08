@@ -184,8 +184,12 @@ test("generation timing reports only the first nonempty text delta without alter
   const logs = harness.logs.filter(
     (args) => args[0] === "[generation-latency]",
   );
-  assert.equal(logs.length, 1);
-  const timing = logs[0]![1] as { stage: string; durationMs: number };
+  assert.equal(logs.length, 2);
+  const opening = logs[0]![1] as { stage: string; durationMs: number };
+  assert.equal(opening.stage, "request_to_stream_open");
+  assert.equal(Number.isInteger(opening.durationMs), true);
+  assert.ok(opening.durationMs >= 0);
+  const timing = logs[1]![1] as { stage: string; durationMs: number };
   assert.equal(timing.stage, "request_to_first_text_delta");
   assert.equal(Number.isInteger(timing.durationMs), true);
   assert.ok(timing.durationMs >= 0);

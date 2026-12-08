@@ -620,7 +620,8 @@ export const startVoiceController = async (): Promise<void> => {
 
   let vadSilentFrames = 0;
   let vadVoiceDetected = false;
-  const VAD_SILENCE_FRAMES = 30;
+  let lastCommandVoiceAt: number | null = null;
+  const VAD_SILENCE_FRAMES = 24;
 
   const canDetectWakeWord = (): boolean => {
     return state === "IDLE" || state === "PROCESSING" || state === "SPEAKING";
@@ -669,6 +670,8 @@ export const startVoiceController = async (): Promise<void> => {
       if (state === "LISTENING") {
         if (result === VADEvent.VOICE) {
           if (!vadVoiceDetected) listeningStart = Date.now();
+
+          lastCommandVoiceAt = performance.now();
           vadSilentFrames = 0;
           vadVoiceDetected = true;
         } else if (result === VADEvent.SILENCE) vadSilentFrames++;
@@ -774,6 +777,7 @@ export const startVoiceController = async (): Promise<void> => {
         console.log("Wake word detected! JARVIS is now listening...");
         silenceHandled = false;
         vadSilentFrames = 0;
+        lastCommandVoiceAt = null;
         vadVoiceDetected = wakeContainsCommand;
       }
       console.log(`Whisper heard: ${transcription}`);
@@ -801,13 +805,23 @@ export const startVoiceController = async (): Promise<void> => {
     vadSilentFrames = 0;
     vadVoiceDetected = false;
     idleSpeechDetected = false;
+    lastCommandVoiceAt = null;
   };
 
   const processCommand = async (): Promise<void> => {
     const processingStartedAt = performance.now();
+    const commandVoiceEndedAt = lastCommandVoiceAt;
 
     const commandSessionId = sessionId;
     const commandFile = `command-${commandSessionId}.wav`;
+
+    if (commandVoiceEndedAt !== null) {
+      console.log("[latency]", {
+        requestId: commandSessionId,
+        stage: "last_observed_voice_to_processing",
+        durationMs: Math.round(processingStartedAt - commandVoiceEndedAt),
+      });
+    }
 
     activeRequestController?.abort();
     const requestController = new AbortController();
@@ -829,6 +843,13 @@ export const startVoiceController = async (): Promise<void> => {
         stage: "processing_to_first_playback_request",
         durationMs: Math.round(performance.now() - processingStartedAt),
       });
+      if (commandVoiceEndedAt !== null) {
+        console.log("[latency]", {
+          requestId: commandSessionId,
+          stage: "last_observed_voice_to_first_playback_request",
+          durationMs: Math.round(performance.now() - commandVoiceEndedAt),
+        });
+      }
     };
 
     try {

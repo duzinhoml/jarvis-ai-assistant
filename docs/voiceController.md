@@ -1034,11 +1034,11 @@ The existing conversational helper now has a separate `eligibleQuestion` branch.
 
 Question eligibility also requires three helpers to return false:
 
-| Helper | Case-insensitive whole-word exclusions |
-| --- | --- |
-| `hasPersonalReference()` | `my`, `mine`, `me`, `our`, `ours`, `us`, `your`, `yours`, `you`, `i` |
-| `hasStoredMemoryReference()` | `saved`, `stored`, `remembered`, `fact`, `facts`, `preference`, `preferences`, `profile`, `profiles` |
-| `hasCurrentStatusReference()` | `now`, `today`, `current`, `currently`, `clock`, `day`, `charge`, `charged`, `power`, `level` |
+| Helper                        | Case-insensitive whole-word exclusions                                                               |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `hasPersonalReference()`      | `my`, `mine`, `me`, `our`, `ours`, `us`, `your`, `yours`, `you`, `i`                                 |
+| `hasStoredMemoryReference()`  | `saved`, `stored`, `remembered`, `fact`, `facts`, `preference`, `preferences`, `profile`, `profiles` |
+| `hasCurrentStatusReference()` | `now`, `today`, `current`, `currently`, `clock`, `day`, `charge`, `charged`, `power`, `level`        |
 
 `canRouteConversation()` accepts either an existing Milestone 18 conversational opening or an eligible question, then applies the shared action and command-subject exclusions to both. The new three exclusions affect only the question branch. Thus `What is a closure?` can skip the classifier, while `What is my favorite color?`, `What is the saved test phrase?`, and `How's my battery?` retain model classification. `Explain stored preferences` keeps its prior conversational eligibility; this milestone does not change how the six earlier openings handle personal/contextual material.
 
@@ -1139,3 +1139,23 @@ The full **347-test suite**, TypeScript, and whitespace checks pass. Fifteen reg
 User-run debug checks started with an explicit color recall and continued with purpose and name questions. Both follow-ups selected only the three rover facts and answered correctly. Switching to a boat description followed by its purpose selected only boat facts. Switching to JavaScript promises followed by “Tell me more about it” selected zero saved facts and continued explaining promises. These reports distinguish retrieval continuity from answers inferred solely from prior assistant text.
 
 Additional regression cases cover the recall/time/ambiguous-purpose sequence, whole-token pronoun detection, explicit subject and complete-value preservation, and personal-pronoun ambiguity. Live recall → time → “What is its purpose?” selected zero facts, marked both purposes `unresolved_subject`, and elicited an open clarification. A valid rover-description/purpose pair still selected only rover facts. Recall → battery → “What is his name?” likewise withheld both names and prompted “Whose name are you asking about, Sir?” after expanding the guard.
+
+## 27. Milestone 25: Response Latency Review
+
+Conversation generation now uses `gpt-6-luna` at low reasoning effort. Classification remains `gpt-6.1-terra` at low effort; Ollama fallback and speech providers are unchanged. A temporary Terra comparison with reasoning set to none did not demonstrate a speed benefit, so low effort was restored before comparing models. No dynamic model routing was introduced.
+
+`request_to_stream_open` starts immediately before the Responses API call and ends when the SDK stream is obtained. `request_to_first_text_delta` retains its earlier start before client creation and ends at the first nonempty output text delta. The difference approximates post-opening text wait but does not isolate model reasoning, provider scheduling, or network delivery.
+
+The command-end threshold is now 24 silent 30-ms frames (720 ms), down from 30 frames (900 ms). This can begin processing roughly 180 ms earlier after detected command speech, but silence detection and audio delivery still vary. Normal requests and a roughly half-second mid-command pause were captured completely in user-run checks; no clear change was perceived from this adjustment alone. Longer natural pauses remain a potential endpoint tradeoff.
+
+`lastCommandVoiceAt` records monotonic time for each VAD voice frame while LISTENING. Wake acceptance and listening reset clear it; `processCommand()` snapshots it. `last_observed_voice_to_processing` measures the observed endpoint wait, and `last_observed_voice_to_first_playback_request` measures the observed speech-to-playback-request interval. The playback callback retains once-only, session, shutdown, and cancellation guards. Unknown timestamps are omitted rather than estimated. Commands fully captured in the wake snapshot may therefore lack these metrics. Batched audio timestamps are approximate, and playback requests do not measure exact audible onset.
+
+### Validation and Measured Results
+
+The full **351-test suite**, TypeScript, and whitespace checks pass. Added checks cover the 24-frame endpoint boundary, endpoint-inclusive timing arithmetic, omission of unknown voice timestamps, suppression of superseded playback timings, and stream-open logging alongside first-text timing. Isolated providers and fake audio processes avoid live APIs, credentials, and microphone access.
+
+Fresh-session Terra/low samples averaged 1348 ms to first text, 2179 ms from PROCESSING to first speech text, and 2756 ms from PROCESSING to first playback request. Terra/none averaged 1721 ms to first text and 3121 ms to playback request across a separate three-sample set. That did not establish a benefit from disabling reasoning. Later Terra runs measured about 720 ms of endpoint wait, 2345 ms request-to-first-text, 554 ms opening-audio preparation, and 4229 ms observed-speech-to-playback request, showing substantial generation variation.
+
+Three fresh-session Luna/low samples averaged 808 ms to first text, 1419 ms to first speech text, and 2048 ms from PROCESSING to playback request. Compared with the fresh-session Terra baseline, sampled playback-request latency was approximately 708 ms (26%) lower. Luna's observed-speech-to-playback-request mean was 2772 ms, including the endpoint wait. These are small sequential live samples with differing generated answers and service/network variation, not randomized benchmarks or guaranteed latency improvements.
+
+User-run quality checks passed a brief explanation with one exercise and no solution code, correct rover name/purpose use, a color follow-up, and an explicitly requested TypeScript closure solution. An interruption test also succeeded: the old answer stopped, the time command worked, and the old explanation did not resume. This provides evidence for the tested workflows, not broad equivalence in model capability.
