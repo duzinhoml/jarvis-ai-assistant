@@ -49,6 +49,11 @@ import {
   getNextMemorySubjectRequest,
 } from "../memory/index.js";
 import { performance } from "node:perf_hooks";
+import {
+  prepareCodingSession,
+  codingSessionConfig,
+  macCodingSessionDependencies,
+} from "../workflows/index.js";
 
 export const startVoiceController = async (): Promise<void> => {
   // Loading Conversation History
@@ -897,6 +902,66 @@ export const startVoiceController = async (): Promise<void> => {
       if (classification.status === "CANCELLED") return;
 
       if (classification.status === "COMMAND") {
+        if (classification.command === "PREPARE_CODING_SESSION") {
+          const workflowResult = await prepareCodingSession(
+            codingSessionConfig,
+            macCodingSessionDependencies,
+            requestController.signal,
+          );
+
+          if (
+            commandSessionId !== sessionId ||
+            isShuttingDown ||
+            requestController.signal.aborted ||
+            workflowResult.status === "cancelled"
+          ) {
+            return;
+          }
+
+          const failedStep = workflowResult.steps.find((step) => {
+            return step.status === "failed";
+          });
+
+          const workflowResponse =
+            workflowResult.status === "completed" &&
+            workflowResult.briefing?.trim().length
+              ? `The workspace-opening request was accepted, Sir. ${workflowResult.briefing}`
+              : `I couldn't finish preparing your coding session, Sir. ${failedStep?.message ?? "No briefing was produced."}`;
+
+          console.log("[workflow]", {
+            requestId: commandSessionId,
+            workflow: "prepare_coding_session",
+            status: workflowResult.status,
+            steps: workflowResult.steps.map(({ step, status, message }) => ({
+              step,
+              status,
+              message,
+            })),
+          });
+          state = "SPEAKING";
+          console.log("JARVIS is speaking...");
+          console.log(`J.A.R.V.I.S.: ${workflowResponse}`);
+
+          const speechCompleted = await speak(
+            workflowResponse,
+            reportFirstPlaybackRequested,
+          );
+
+          if (
+            !speechCompleted ||
+            commandSessionId !== sessionId ||
+            isShuttingDown ||
+            requestController.signal.aborted
+          ) {
+            return;
+          }
+
+          lastCommand = null;
+          memorySubjectRequest = undefined;
+
+          return;
+        }
+
         state = "SPEAKING";
         console.log("JARVIS is speaking...");
 

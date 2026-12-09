@@ -3,6 +3,23 @@ import assert from "node:assert/strict";
 import { matchDirectCommand } from "../commands/direct.js";
 import { requestHarness } from "./helpers/request-harness.js";
 
+test("coding-session shortcut requires the complete explicit request", async () => {
+  const harness = requestHarness();
+  for (const input of ["prepare my coding session", "  PREPARE MY CODING SESSION?!  "]) {
+    assert.equal(matchDirectCommand(input), "PREPARE_CODING_SESSION");
+    const result = await harness.classifyIntent(input, null);
+    assert.deepEqual(structuredClone(result), { status: "COMMAND", command: "PREPARE_CODING_SESSION" });
+  }
+  for (const input of ["Don't prepare my coding session", 'Say "prepare my coding session"',
+    "How do I prepare my coding session?", "Prepare my coding session and open Safari"]) {
+    assert.equal(matchDirectCommand(input), null);
+  }
+  const controller = new AbortController();
+  controller.abort();
+  assert.equal((await harness.classifyIntent("Prepare my coding session", null, [], controller.signal)).status, "CANCELLED");
+  assert.deepEqual(harness.calls, { primary: 0, fallback: 0, speech: 0 });
+});
+
 test("formatting normalization preserves exact routing across whitespace and curly apostrophes", () => {
   for (const [input, command] of [
     ["  What’s   the time ?  ", "GET_TIME"],

@@ -28,6 +28,7 @@ The long-term goal is to develop an increasingly autonomous assistant with conte
 - **Voice Activity Detection (VAD):** Detect speech and silence with WebRTC VAD and use listening timeouts to process requests.
 - **Intent Classification:** Route exact common commands and eligible explanation, teaching, and general-question requests locally before using OpenAI with Ollama fallback for other wording, retaining validation and limited previous-command context.
 - **macOS Integration:** Open Safari, Chrome, Visual Studio Code, and Finder. Retrieve the current time, date, and battery status.
+- **Coding-Session Workflow:** Say “Jarvis, prepare my coding session” to request the JARVIS workspace in VS Code and hear a bounded briefing from `docs/checkpoint.md`, with step outcomes and cancellation.
 - **Music Commands:** Open a configured study playlist in Chrome and pause or resume Apple Music when explicitly named.
 - **Conversation History:** Save completed conversational exchanges locally and restore recent context across restarts, with session-only mode and an explicit history-clearing command.
 - **Explicit Long-Term Memory:** Remember, update, recall, list, and forget named facts in a separate local memory file, with validated commands and serialized updates.
@@ -217,13 +218,23 @@ Retrieval explicitly normalizes `rovers` to `rover` and `boats` to `boat` to han
 
 Apple Music controls require an explicit target, such as “Jarvis, pause Apple Music.” They do not control the YouTube study playlist or other players.
 
-To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **359 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
+To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **381 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
 
 ```bash
 swift native/audio/main.swift --test-streaming-buffer
 swift native/audio/main.swift --test-converter
 swift native/audio/main.swift --test-playback
 ```
+
+### Prepare a Coding Session
+
+Say **“Jarvis, prepare my coding session.”** The exact command routes to a local workflow without a model request. It asks macOS to open the configured JARVIS repository in Visual Studio Code, reads only `docs/checkpoint.md` within that workspace, and builds a deterministic briefing. Speech uses the existing provider and fallback path; the command is not entirely offline when primary speech is used.
+
+The workspace is derived from the workflow module's location, not spoken input or the launch directory. The checkpoint is manually maintained and must contain exactly one nonempty section for each heading: `Current milestone and goal`, `Last completed step`, `Next small step`, and `Known blockers`, all introduced with `## `. Other level-two sections are ignored. Missing, blank, or duplicate required sections prevent a briefing. File contents are treated as text, not executed or sent to a language model by the workflow. The briefing is sent to the configured speech provider as usual.
+
+Each section is whitespace-normalized and capped at 160 characters, including `...` when shortened. Keep checkpoint entries concise to avoid cutoffs. A structured `[workflow]` log records overall and per-step outcomes. Opening success means macOS accepted the request, not that JARVIS visually verified the window. A read or briefing failure preserves earlier completed steps and stops later work. Interruption stops remaining steps or speech but does not undo an already-opened workspace.
+
+The runner and injected dependencies are independent of voice input. This first Mark II workflow does not provide phone access, remote execution, Git-status briefing, automatic checkpoint updates, arbitrary command execution, or code editing. The parser and adapter do not impose a separate file-size limit or resolve arbitrary Markdown semantics; use the designated small checkpoint file. Opening uses the existing macOS application mechanism and has no independent execution deadline beyond cancellation.
 
 ## Architecture
 
@@ -265,7 +276,7 @@ In a user-run two-request comparison per mode, WAV preparation averaged **1245 m
 
 ### Intent Classification
 
-Checks cancellation first, then uses `src/commands/direct.ts` for exact common phrases such as “what time is it”, “what's the date”, “what's my battery level”, “what's my battery percentage”, application open/launch requests, “pause apple music”, “resume apple music”, and “open/play study music”. The fixed map covers 24 phrases for ten existing commands, including both “what's my battery percentage” and “what is my battery percentage”. Matching lowercases, normalizes curly apostrophes and whitespace, removes trailing `.`, `!`, or `?`, and compares the whole phrase. It does not strip negation, surrounding quotes, or additional actions. Direct matches return an existing allowlisted command without either classification provider. Other wording is checked for conversational eligibility before model classification; contextual follow-ups and history clearing retain model routing. Speech synthesis still uses the configured speech provider.
+Checks cancellation first, then uses `src/commands/direct.ts` for exact common phrases such as “what time is it”, “what's the date”, “what's my battery level”, “what's my battery percentage”, application open/launch requests, “pause apple music”, “resume apple music”, and “open/play study music”. The fixed map covers 25 phrases for eleven shortcut command identifiers, including the coding-session workflow, including both “what's my battery percentage” and “what is my battery percentage”. Matching lowercases, normalizes curly apostrophes and whitespace, removes trailing `.`, `!`, or `?`, and compares the whole phrase. It does not strip negation, surrounding quotes, or additional actions. Direct matches return an existing allowlisted command without either classification provider. Other wording is checked for conversational eligibility before model classification; contextual follow-ups and history clearing retain model routing. Speech synthesis still uses the configured speech provider.
 
 After the direct-command and explicit memory-list shortcuts, `src/commands/conversational.ts` can route requests beginning `explain`, `define`, `describe`, `teach me`, `help me understand`, or `walk me through` directly to conversational generation. A nonempty topic is required. Whole-word action and command-subject exclusions retain model classification for inputs mentioning supported application/status targets, history, or action verbs such as `open`, `remember`, and `delete`. Eligible requests return `NONE` locally, skipping only the classification request; the conversational model still receives the usual history, selected memory, and cancellation signal. The exclusions are intentionally conservative lexical rules, not a complete semantic intent detector: for example, `explain computer memory` qualifies while `explain compile time` retains classification.
 
@@ -318,6 +329,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Preserve bounded session retrieval context across consecutive follow-ups and explicit recall, with topic replacement, completion/reset guards, and unresolved-pronoun filtering (Milestone 24).
 - [x] Review latency, add stream-open/observed-voice timing, reduce the endpoint to 720 ms, and select Luna for conversation after sampled latency and quality checks (Milestone 25).
 - [x] Extend color/name/purpose follow-up wording, provide standing teaching-preference context across clarification turns, and route exact battery-percentage requests locally (Milestone 26).
+- [x] Add the first local Mark II workflow: request the JARVIS workspace and speak a validated project checkpoint, with step results and cancellation (Milestone 27).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 

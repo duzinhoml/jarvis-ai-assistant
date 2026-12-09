@@ -11,6 +11,7 @@ import { containsWakeWord, removeWakeWord } from "../../voice/wakeWord.js";
 import * as memory from "../../memory/index.js";
 import type { ClassificationResult } from "../../commands/classifier.js";
 import type { ConversationTurn } from "../../conversation/history.js";
+import type { WorkflowResult } from "../../workflows/types.js";
 import { waitForAbort } from "./request-harness.js";
 
 type ConversationCall = {
@@ -23,6 +24,7 @@ type ConversationCall = {
   onPlaybackRequested: (() => void) | undefined;
 };
 type Options = {
+  workflow?: (signal?: AbortSignal) => Promise<WorkflowResult>;
   speak?: (text: string) => Promise<boolean>;
   memoryFacts?: memory.MemoryFact[];
   sendNative?: (command: NativePlaybackCommand) => Promise<void>;
@@ -42,6 +44,7 @@ export async function voiceHarness(options: Options = {}) {
   const executed: string[] = [];
   const classifications: { input: string; signal: AbortSignal | undefined }[] = [];
   const conversations: ConversationCall[] = [];
+  const workflowSignals: (AbortSignal | undefined)[] = [];
   const files = new Map<string, Buffer>();
   const snapshots: Buffer[] = [];
   const wakeTranscripts: (string | Promise<string>)[] = [];
@@ -80,6 +83,15 @@ export async function voiceHarness(options: Options = {}) {
   }
 
   const imports: Record<string, unknown> = {
+    "../workflows/index.js": {
+      codingSessionConfig: { workspacePath: "/synthetic/project" },
+      macCodingSessionDependencies: {},
+      prepareCodingSession: async (_config: unknown, _dependencies: unknown, signal?: AbortSignal) => {
+        workflowSignals.push(signal);
+        if (!options.workflow) throw new Error("Unexpected workflow request");
+        return options.workflow(signal);
+      },
+    },
     "../audio/index.js": {
       startMicrophone: () => child,
       isNativePlaybackEvent,
@@ -219,7 +231,7 @@ export async function voiceHarness(options: Options = {}) {
   }
 
   return {
-    logs, errors, spoken, executed, classifications, conversations, snapshots, files,
+    logs, errors, spoken, executed, classifications, conversations, workflowSignals, snapshots, files,
     checkWake, finishCommand, feedSilence, feedVoice, startCommand, shutdown,
     stopCalls: () => stopCalls,
     workerShutdowns: () => workerShutdowns,
