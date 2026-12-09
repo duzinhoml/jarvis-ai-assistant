@@ -9,6 +9,15 @@ import {
 } from "../memory/context.js";
 import { memoryRetrievalCases } from "./helpers/memory-retrieval-cases.js";
 
+test("help-me-build requests retrieve the saved learning preference", () => {
+  const preference = { key: "learning_preference", value: "Attempt code before seeing a solution" };
+  const request = "help me build filtering for a search bar.";
+  assert.equal(isLearningRequest(request), true);
+  assert.deepEqual(selectMemoryContextFacts([preference], request), [preference]);
+  assert.equal(isLearningRequest("Help me building materials"), false);
+  assert.equal(isLearningRequest("Help me buildable designs"), false);
+});
+
 test("color follow-ups exclude color facts belonging to another subject", () => {
   const facts = [
     { key: "favorite_color", value: "green" },

@@ -11,6 +11,81 @@ const completedTurn = (input: string): ConversationTurn => ({
   completionTimestamp: "2026-12-07T12:00:00.000Z",
 });
 
+test("name and purpose variants retain the subject but do not revive it after a command reset", async () => {
+  const model = requestHarness({ memoryDebug: "true",
+    primary: async () => ({ status: "completed", output_text: "A simulated answer." }) });
+  const voice = await voiceHarness({
+    memoryFacts: [
+      { key: "test_rover_color", value: "blue" },
+      { key: "test_rover_name", value: "Amber Kite" },
+      { key: "test_rover_purpose", value: "inspecting plants" },
+      { key: "test_boat_name", value: "Silver Reed" },
+      { key: "test_boat_purpose", value: "surveying lakes" },
+    ],
+    classify: async input => input === "Recall rover color"
+      ? { status: "MEMORY", command: { action: "recall", key: "test_rover_color" } }
+      : input === "What time is it?" ? { status: "COMMAND", command: "GET_TIME" }
+      : { status: "NONE" },
+    conversation: async call => model.processMessage(call.input, call.history,
+      call.onSpeaking, () => !call.signal?.aborted, call.facts, call.signal,
+      call.onPlaybackRequested, call.memorySubjectRequest),
+  });
+  try {
+    await voice.startCommand("Recall rover color");
+    for (const question of ["What's its name?", "What is its purpose?", "What’s its purpose?", "What is its name?"]) {
+      await voice.startCommand(question);
+    }
+    await voice.startCommand("What time is it?");
+    await voice.startCommand("What's its name?");
+    await voice.startCommand("What is its purpose?");
+    const reports = model.logs.filter(args => args[0] === "[memory-retrieval]")
+      .map(args => args[1] as { decisions: { key: string; reason: string }[]; selectedCount: number });
+    assert.equal(reports.length, 6);
+    for (const report of reports.slice(0, 4)) {
+      assert.ok(report.decisions.some(item => item.key === "test_rover_name" && item.reason === "selected"));
+      assert.ok(report.decisions.some(item => item.key === "test_rover_purpose" && item.reason === "selected"));
+      assert.ok(!report.decisions.some(item => item.key.startsWith("test_boat") && item.reason === "selected"));
+    }
+    assert.ok(reports.slice(4).every(report => report.selectedCount === 0));
+    assert.ok(voice.conversations.slice(0, 4).every(call => call.memorySubjectRequest === "test_rover_color"));
+  } finally { await voice.shutdown(); }
+});
+
+test("contracted color follow-up retains a recalled subject across successive questions and respects reset", async () => {
+  const model = requestHarness({ memoryDebug: "true",
+    primary: async () => ({ status: "completed", output_text: "A simulated answer." }) });
+  const voice = await voiceHarness({
+    memoryFacts: [
+      { key: "test_rover_purpose", value: "inspecting greenhouse plants" },
+      { key: "test_rover_color", value: "blue" },
+      { key: "favorite_color", value: "green" },
+    ],
+    classify: async input => input === "what's my test rover's purpose?"
+      ? { status: "MEMORY", command: { action: "recall", key: "test_rover_purpose" } }
+      : input === "What time is it?" ? { status: "COMMAND", command: "GET_TIME" }
+      : { status: "NONE" },
+    conversation: async call => model.processMessage(call.input, call.history,
+      call.onSpeaking, () => !call.signal?.aborted, call.facts, call.signal,
+      call.onPlaybackRequested, call.memorySubjectRequest),
+  });
+  try {
+    await voice.startCommand("what's my test rover's purpose?");
+    await voice.startCommand("what's its color?");
+    await voice.startCommand("what about its color?");
+    await voice.startCommand("What time is it?");
+    await voice.startCommand("what's its color?");
+    const reports = model.logs.filter(args => args[0] === "[memory-retrieval]")
+      .map(args => args[1] as { decisions: { key: string; reason: string }[]; selectedCount: number });
+    assert.equal(reports.length, 3);
+    for (const report of reports.slice(0, 2)) {
+      assert.ok(report.decisions.some(item => item.key === "test_rover_color" && item.reason === "selected"));
+      assert.ok(!report.decisions.some(item => item.key === "favorite_color" && item.reason === "selected"));
+    }
+    assert.equal(voice.conversations[1]?.memorySubjectRequest, "test_rover_purpose");
+    assert.equal(reports[2]?.selectedCount, 0);
+  } finally { await voice.shutdown(); }
+});
+
 test("an ambiguous purpose question after a local topic break receives no personal facts", async () => {
   const model = requestHarness({ memoryDebug: "true",
     primary: async () => ({ status: "completed", output_text: "What do you mean by its?" }) });

@@ -57,19 +57,23 @@ test("supported date requests bypass both model providers", async () => {
 });
 
 test("direct battery routing accepts only the complete supported phrases", () => {
-  for (const input of ["what's my battery level", "what is my battery level", "  WHAT'S MY BATTERY LEVEL?!  "]) {
+  for (const input of ["what's my battery level", "what is my battery level", "  WHAT'S MY BATTERY LEVEL?!  ",
+    "what's my battery percentage", "what is my battery percentage", "  WHAT’S MY   BATTERY PERCENTAGE?!  "]) {
     assert.equal(matchDirectCommand(input), "GET_BATTERY");
   }
   for (const input of ["Don't answer: what's my battery level?", 'Say "what is my battery level"',
     "What is my battery level and the time?", "What is my battery level? Open Safari.",
-    "Explain what is my battery level supposed to mean", "What is a battery?"]) {
+    "Explain what is my battery level supposed to mean", "What is a battery?",
+    "Don't answer: what's my battery percentage?", 'Say "what is my battery percentage"',
+    "What is my battery percentage and the time?", "Explain what is my battery percentage supposed to mean"]) {
     assert.equal(matchDirectCommand(input), null);
   }
 });
 
 test("supported battery requests bypass both model providers", async () => {
   const harness = requestHarness();
-  for (const input of ["What's my battery level?", "What is my battery level!"]) {
+  for (const input of ["What's my battery level?", "What is my battery level!",
+    "What's my battery percentage?", "What is my battery percentage!"]) {
     const result = await harness.classifyIntent(input, null);
     assert.equal(result.status, "COMMAND");
     if (result.status === "COMMAND") assert.equal(result.command, "GET_BATTERY");
@@ -263,7 +267,7 @@ test("cancellation takes precedence over direct routing", async () => {
   const harness = requestHarness();
   const controller = new AbortController();
   controller.abort();
-  for (const input of ["What time is it?", "What's the date?", "What's my battery level?", "Open Safari", "Launch Safari!",
+  for (const input of ["What time is it?", "What's the date?", "What's my battery level?", "What's my battery percentage?", "Open Safari", "Launch Safari!",
     "Open Chrome", "Launch Chrome", "Open Google Chrome", "Launch Google Chrome", "Open Finder", "Launch Finder",
     "Open Visual Studio Code", "Launch Visual Studio Code", "Open VS Code", "Launch VS Code",
     "Pause Apple Music", "Resume Apple Music", "Open study music", "Play study music"]) {

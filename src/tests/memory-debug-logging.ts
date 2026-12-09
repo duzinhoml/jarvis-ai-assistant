@@ -16,6 +16,7 @@ test("memory diagnostics require the exact opt-in value", async () => {
       const report = structuredClone(logs[0]![1]);
       assert.deepEqual(report, {
         selectedCount: 1,
+        learningPreferenceIncluded: false,
         decisions: [{ key: "rover_name", score: 1, reason: "selected" }],
       });
       assert.ok(!JSON.stringify(report).includes("Amber Kite"));

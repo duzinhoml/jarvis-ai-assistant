@@ -279,7 +279,8 @@ export const isLearningRequest = (request: string): boolean => {
     tokens.includes("explain") ||
     tokens.includes("teach") ||
     joinedTokens.includes(" help me understand ") ||
-    joinedTokens.includes(" walk me through ")
+    joinedTokens.includes(" walk me through ") ||
+    joinedTokens.includes(" help me build ")
   );
 };
 
@@ -331,6 +332,12 @@ export const isMemoryFollowUpRequest = (request: string): boolean => {
     "what about its ",
     "how about its ",
     "tell me more about it ",
+    "what s its color ",
+    "what is its color ",
+    "what s its name ",
+    "what is its name ",
+    "what s its purpose ",
+    "what is its purpose ",
   ];
 
   if (
@@ -476,4 +483,25 @@ export const hasMemoryPronounReference = (request: string): boolean => {
   return pronouns.some((pronoun) => {
     return tokenizedRequest.includes(pronoun);
   });
+};
+
+export const selectLearningPreference = (
+  facts: MemoryFact[],
+): MemoryFact | undefined => {
+  return facts.find((fact) => {
+    return normalizeMemoryKey(fact.key) === "learning_preference";
+  });
+};
+
+export const buildLearningPreferenceContext = (
+  facts: MemoryFact[],
+): string | undefined => {
+  const learningPreferenceFact = selectLearningPreference(facts);
+  if (!learningPreferenceFact) return undefined;
+
+  const serializedPreference = JSON.stringify([learningPreferenceFact]);
+
+  return serializedPreference.length <= MAX_MEMORY_CONTEXT_CHARACTERS
+    ? serializedPreference
+    : undefined;
 };

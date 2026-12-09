@@ -7,6 +7,8 @@ const directCommands = new Map<string, LocalCommand>([
   ["what's the date", "GET_DATE"],
   ["what's my battery level", "GET_BATTERY"],
   ["what is my battery level", "GET_BATTERY"],
+  ["what's my battery percentage", "GET_BATTERY"],
+  ["what is my battery percentage", "GET_BATTERY"],
   ["open safari", "OPEN_SAFARI"],
   ["launch safari", "OPEN_SAFARI"],
   ["open chrome", "OPEN_CHROME"],

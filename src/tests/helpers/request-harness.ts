@@ -5,7 +5,7 @@ import { performance } from "node:perf_hooks";
 import { isValidLocalCommand } from "../../commands/router.js";
 import { matchDirectCommand } from "../../commands/direct.js";
 import { canRouteConversation } from "../../commands/conversational.js";
-import { buildMemoryContext, retrieveMemoryContext, isMemoryCommand } from "../../memory/index.js";
+import { buildMemoryContext, buildLearningPreferenceContext, retrieveMemoryContext, isMemoryCommand } from "../../memory/index.js";
 import { readResponseDeltas } from "../../conversation/streamResponse.js";
 import { streamSpeechSentences } from "../../tts/streamText.js";
 import type { ResponseStreamEvent } from "openai/resources/responses/responses";
@@ -62,6 +62,7 @@ type HarnessOptions = {
 export function requestHarness(options: HarnessOptions = {}) {
   const calls = { primary: 0, fallback: 0, speech: 0 };
   const logs: unknown[][] = [];
+  const modelRequests: { stream?: boolean; input?: unknown }[] = [];
   const warnings: unknown[][] = [];
   const errors: unknown[][] = [];
   const spoken: string[] = [];
@@ -77,8 +78,9 @@ export function requestHarness(options: HarnessOptions = {}) {
     static APIError = FakeAPIError;
     static APIConnectionError = FakeConnectionError;
     responses = {
-      create: async (body: { stream?: boolean }, requestOptions: RequestOptions) => {
+      create: async (body: { stream?: boolean; input?: unknown }, requestOptions: RequestOptions) => {
         calls.primary++;
+        modelRequests.push(structuredClone(body));
         if (body.stream && options.stream) return wrapStream(options.stream(requestOptions));
         const reply = await (options.primary
           ? options.primary(requestOptions)
@@ -98,7 +100,7 @@ export function requestHarness(options: HarnessOptions = {}) {
     "./router.js": { isValidLocalCommand },
     "./direct.js": { matchDirectCommand },
     "./conversational.js": { canRouteConversation },
-    "../memory/index.js": { buildMemoryContext, retrieveMemoryContext, isMemoryCommand },
+    "../memory/index.js": { buildMemoryContext, buildLearningPreferenceContext, retrieveMemoryContext, isMemoryCommand },
     "./index.js": { MAX_CONTEXT_TURNS: 10, MAX_CONTEXT_CHARACTERS: 6000 },
     "./streamResponse.js": { readResponseDeltas },
     "../tts/index.js": {
@@ -178,6 +180,7 @@ export function requestHarness(options: HarnessOptions = {}) {
     processMessage,
     calls,
     logs,
+    modelRequests,
     warnings,
     errors,
     spoken,

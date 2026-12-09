@@ -19,6 +19,7 @@ import {
   selectMemoryContextFacts,
   retrieveMemoryContext,
   getNextMemorySubjectRequest,
+  buildLearningPreferenceContext,
 } from "./context.js";
 
 export {
@@ -41,4 +42,5 @@ export {
   selectMemoryContextFacts,
   retrieveMemoryContext,
   getNextMemorySubjectRequest,
+  buildLearningPreferenceContext,
 };

@@ -3,7 +3,20 @@ import assert from "node:assert/strict";
 import {
   getMatchedMemorySubjectTokens,
   isStrictTokenSubset,
+  isMemoryFollowUpRequest,
 } from "../memory/context.js";
+
+test("attribute follow-up variants preserve complete-word boundaries", () => {
+  for (const request of ["What's its color?", "What’s its colour?", "What is its hue?",
+    "What's its name?", "What’s its name?", "What is its name?",
+    "What's its purpose?", "What’s its purpose?", "What is its purpose?"]) {
+    assert.equal(isMemoryFollowUpRequest(request), true, request);
+  }
+  for (const request of ["What's its coloration?", "What is its colorful design?",
+    "What's its namesake?", "What is its purposeful design?", "What's its location?"]) {
+    assert.equal(isMemoryFollowUpRequest(request), false, request);
+  }
+});
 
 test("matched subject tokens expose shared and distinguishing words", () => {
   const request = "Introduce my test rover using its name";
