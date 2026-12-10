@@ -1,0 +1,68 @@
+export const renderWorkflowPage = (): string => {
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>JARVIS Coding Session</title>
+    <style>
+      :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #101820; color: #eef4f8; line-height: 1.6; }
+      main { max-width: 800px; margin: 0 auto; padding: 48px 24px; }
+      h1 { line-height: 1.2; margin-bottom: 12px; }
+      h2 { font-size: 1.15rem; margin-top: 0; }
+      .intro, .note { color: #becdd7; }
+      .controls { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 16px; }
+      button { font: inherit; font-weight: 600; padding: 12px 18px; border: 1px solid #8095a4;
+        border-radius: 8px; background: #203443; color: #eef4f8; cursor: pointer; }
+      #start-workflow { background: #97dcf0; color: #10212a; border-color: #97dcf0; }
+      button:disabled { opacity: .5; cursor: not-allowed; }
+      button:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+      #workflow-status { min-height: 3.2em; }
+      section { background: #182630; border: 1px solid #354b5a; border-radius: 10px;
+        padding: 24px; margin-top: 20px; }
+      ol { padding-left: 24px; }
+      li + li { margin-top: 12px; }
+      pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 0; }
+      li { overflow-wrap: anywhere; }
+      .note { font-size: .9rem; }
+      @media (max-width: 480px) {
+        main { padding: 24px 16px; }
+        section { padding: 16px; }
+        button { width: 100%; }
+      }
+    </style>
+    <script src="/client.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>JARVIS Coding Session</h1>
+      <p class="intro">Open your JARVIS workspace in Visual Studio Code and read your checkpoint briefing.</p>
+      <p class="note">Local access on this Mac. Opening this page does not start a workflow.</p>
+      <div class="controls">
+      <button id="start-workflow" type="button" disabled>
+        Prepare coding session
+      </button>
+      <button id="cancel-workflow" type="button" disabled>
+        Cancel
+      </button>
+      </div>
+      <p id="workflow-status" role="status" aria-live="polite" aria-atomic="true">Connecting to the workflow server…</p>
+      <noscript><p>Enable JavaScript to prepare a coding session and view workflow status.</p></noscript>
+      <section aria-labelledby="steps-heading">
+        <h2 id="steps-heading">Step outcomes</h2>
+        <p class="note">Step outcomes appear after the workflow stops. Cancelling cannot undo actions already completed.</p>
+        <ol id="workflow-steps"></ol>
+      </section>
+
+      <section aria-labelledby="briefing-heading">
+        <h2 id="briefing-heading">Checkpoint briefing</h2>
+        <pre id="workflow-briefing"></pre>
+      </section>
+      <p class="note">Only the latest run is retained. Restarting the server clears its run status.</p>
+    </main>
+  </body>
+</html>`;
+};

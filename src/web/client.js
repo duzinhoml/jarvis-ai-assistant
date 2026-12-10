@@ -1,0 +1,236 @@
+const startButton = document.getElementById("start-workflow");
+const cancelButton = document.getElementById("cancel-workflow");
+const statusText = document.getElementById("workflow-status");
+const stepsList = document.getElementById("workflow-steps");
+const briefingText = document.getElementById("workflow-briefing");
+
+let currentRun = null;
+let pollTimer = null;
+let requestVersion = 0;
+let cancellationRequestedId = null;
+
+const stopPolling = () => {
+  clearTimeout(pollTimer);
+  pollTimer = null;
+};
+
+const fetchJson = async (url, options = {}) => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+    const data = await response.json();
+    return { response, data };
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const readRun = (data) => {
+  const run = data?.run;
+  if (run === null) return null;
+
+  const statuses = ["running", "completed", "failed", "cancelled"];
+  const stepStatuses = ["completed", "failed", "cancelled", "skipped"];
+
+  if (
+    !run ||
+    typeof run.id !== "string" ||
+    !run.id ||
+    !statuses.includes(run.status) ||
+    (run.message !== undefined && typeof run.message !== "string")
+  ) {
+    throw new Error("The server returned an invalid workflow status.");
+  }
+
+  if (
+    run.result !== undefined &&
+    (!run.result ||
+      !Array.isArray(run.result.steps) ||
+      run.result.steps.some(
+        (step) =>
+          !step ||
+          typeof step.step !== "string" ||
+          !stepStatuses.includes(step.status) ||
+          typeof step.message !== "string",
+      ) ||
+      (run.result.briefing !== undefined &&
+        typeof run.result.briefing !== "string"))
+  ) {
+    throw new Error("The server returned invalid workflow results.");
+  }
+
+  return run;
+};
+
+const showConnectionError = (message) => {
+  stopPolling();
+  startButton.disabled = true;
+  cancelButton.disabled = true;
+  statusText.textContent = message;
+};
+
+const renderRun = (run) => {
+  stopPolling();
+
+  currentRun = run;
+  if (run?.status !== "running" || run.id !== cancellationRequestedId) {
+    cancellationRequestedId = null;
+  }
+
+  stepsList.replaceChildren();
+  briefingText.textContent = "";
+
+  if (run === null) {
+    startButton.disabled = false;
+    cancelButton.disabled = true;
+    statusText.textContent = "Ready to prepare your coding session.";
+    return;
+  }
+
+  const isRunning = run.status === "running";
+  const isCancelling = isRunning && run.id === cancellationRequestedId;
+  startButton.disabled = isRunning;
+  cancelButton.disabled = !isRunning || isCancelling;
+
+  const statusMessages = {
+    running: "Preparing your coding session…",
+    completed: "Your coding session is ready.",
+    failed: "The workflow failed. Review the available details below.",
+    cancelled:
+      "The workflow was cancelled. Some actions may already have completed.",
+  };
+
+  statusText.textContent = statusMessages[run.status];
+
+  if (run.message) {
+    statusText.textContent = run.message;
+  }
+  if (isCancelling) {
+    statusText.textContent =
+      "Cancellation requested. Waiting for the workflow to stop.";
+  }
+
+  const stepLabels = {
+    open_workspace: "Open workspace",
+    read_checkpoint: "Read checkpoint",
+    prepare_briefing: "Prepare briefing",
+  };
+
+  for (const step of run.result?.steps ?? []) {
+    const listElement = document.createElement("li");
+    listElement.textContent = `${stepLabels[step.step] ?? step.step}: ${step.status} — ${step.message}`;
+    stepsList.append(listElement);
+  }
+
+  if (run.status === "completed") {
+    briefingText.textContent = run.result?.briefing ?? "";
+  }
+
+  if (isRunning) pollTimer = setTimeout(refreshRun, 500);
+};
+
+const refreshRun = async () => {
+  const version = ++requestVersion;
+
+  try {
+    const { response, data } = await fetchJson("/api/run");
+    if (!response.ok) {
+      throw new Error("The workflow status request failed.");
+    }
+
+    if (version !== requestVersion) return;
+    renderRun(readRun(data));
+  } catch (error) {
+    if (version !== requestVersion) return;
+
+    showConnectionError(
+      "Could not read the workflow status. Refresh the page to try again.",
+    );
+  }
+};
+
+startButton.addEventListener("click", async () => {
+  if (startButton.disabled) return;
+  const version = ++requestVersion;
+  stopPolling();
+  cancellationRequestedId = null;
+
+  startButton.disabled = true;
+  cancelButton.disabled = true;
+  statusText.textContent = "Requesting a coding session…";
+  stepsList.replaceChildren();
+  briefingText.textContent = "";
+
+  try {
+    const { response, data } = await fetchJson("/api/run", {
+      method: "POST",
+      headers: { "x-jarvis-request": "workflow" },
+    });
+
+    if (version !== requestVersion) return;
+    if (response.status === 409) {
+      await refreshRun();
+      return;
+    }
+    if (!response.ok) {
+      throw new Error("The workflow start request was not accepted.");
+    }
+
+    const run = readRun(data);
+    if (run === null)
+      throw new Error("The server did not identify the requested workflow.");
+    renderRun(run);
+  } catch (error) {
+    if (version !== requestVersion) return;
+    showConnectionError(
+      "Could not confirm whether the workflow started. Refresh the page to check its status before trying again.",
+    );
+  }
+});
+
+cancelButton.addEventListener("click", async () => {
+  if (cancelButton.disabled || currentRun?.status !== "running") return;
+
+  const version = ++requestVersion;
+
+  const runId = currentRun.id;
+  cancellationRequestedId = runId;
+  startButton.disabled = true;
+  cancelButton.disabled = true;
+  statusText.textContent = "Requesting cancellation…";
+
+  stopPolling();
+
+  try {
+    const { response } = await fetchJson(
+      `/api/run/${encodeURIComponent(runId)}/cancel`,
+      {
+        method: "POST",
+        headers: { "x-jarvis-request": "workflow" },
+      },
+    );
+
+    if (version !== requestVersion) return;
+    if (response.status === 409) {
+      await refreshRun();
+      return;
+    }
+
+    if (!response.ok) {
+      throw new Error("The cancellation request was not accepted.");
+    }
+
+    await refreshRun();
+  } catch (error) {
+    if (version !== requestVersion) return;
+    showConnectionError(
+      "Could not confirm cancellation. Refresh the page to check the workflow status.",
+    );
+  }
+});
+
+refreshRun();

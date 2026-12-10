@@ -2,16 +2,16 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 27: Open the JARVIS workspace and deliver a checkpoint briefing on an explicit local voice request.
+Mark II, Milestone 28: Prepare the JARVIS coding session from a local browser, with cancellation, step outcomes, and a checkpoint briefing.
 
 ## Last completed step
 
-Final review passed with 381 tests and TypeScript. Live checks passed opening, clear briefing, interruption, missing-checkpoint failure, and recovery.
+Browser acceptance passed. Automated coverage includes cancellation races, request protections, startup, shutdown, and blocking new work during shutdown.
 
 ## Next small step
 
-Review the milestone changes, include the new workflow modules and tests, then commit and push Milestone 27.
+Review and commit Milestone 28, including src/web, its regression tests, and updated documentation.
 
 ## Known blockers
 
-No known blockers within this milestone. Phone access and remote execution remain future work.
+No known blocker within this local interface. Phone access, remote authentication, and persistent run history remain future work.

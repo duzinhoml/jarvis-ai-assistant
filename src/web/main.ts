@@ -1,0 +1,54 @@
+import { createWorkflowRunManager } from "./runManager.js";
+import { createWorkflowServer } from "./server.js";
+import {
+  prepareCodingSession,
+  codingSessionConfig,
+  macCodingSessionDependencies,
+} from "../workflows/index.js";
+
+const port: number = 3210;
+const origin: string = `http://127.0.0.1:${port}`;
+
+const manager = createWorkflowRunManager((signal) => {
+  return prepareCodingSession(
+    codingSessionConfig,
+    macCodingSessionDependencies,
+    signal,
+  );
+});
+
+let shuttingDown: boolean = false;
+const server = createWorkflowServer(manager, origin, () => shuttingDown);
+
+server.on("error", () => {
+  console.error(
+    "JARVIS workflow server could not start or continue. Check whether port 3210 is already in use.",
+  );
+  process.exitCode = 1;
+});
+
+const shutdown = () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  console.log("[workflow-server] Shutdown signal received.");
+
+  const run = manager.getCurrentRun();
+  if (run?.status === "running") manager.cancelRun(run.id);
+
+  const shutdownTimer = setTimeout(() => {
+    server.closeAllConnections();
+  }, 2000);
+
+  server.close(() => {
+    clearTimeout(shutdownTimer);
+    console.log("JARVIS workflow server stopped accepting connections.");
+  });
+};
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
+
+server.listen(port, "127.0.0.1", () => {
+  console.log(`JARVIS workflow server is listening at ${origin}`);
+});
