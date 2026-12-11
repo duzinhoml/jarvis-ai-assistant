@@ -8,6 +8,7 @@ import {
 
 const port: number = 3210;
 const origin: string = `http://127.0.0.1:${port}`;
+const remoteOrigin = process.argv[2];
 
 const manager = createWorkflowRunManager((signal) => {
   return prepareCodingSession(
@@ -18,7 +19,12 @@ const manager = createWorkflowRunManager((signal) => {
 });
 
 let shuttingDown: boolean = false;
-const server = createWorkflowServer(manager, origin, () => shuttingDown);
+const server = createWorkflowServer(
+  manager,
+  origin,
+  () => shuttingDown,
+  remoteOrigin,
+);
 
 server.on("error", () => {
   console.error(

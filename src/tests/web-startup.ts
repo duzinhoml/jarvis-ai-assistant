@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { transformSync } from "esbuild";
 
-function harness(active = false) {
+function harness(active = false, remoteOrigin?: string) {
   const signals = new Map<string, () => void>();
   const events = new Map<string, () => void>();
   const timers = new Map<number, () => void>();
@@ -12,7 +12,8 @@ function harness(active = false) {
   const errors: string[] = [];
   const cancelled: string[] = [];
   const calls = { close: 0, forceClose: 0, execute: 0 };
-  const processMock = { exitCode: 0, on: (event: string, callback: () => void) => signals.set(event, callback) };
+  const processMock = { argv: ["node", "synthetic-main.ts", ...(remoteOrigin === undefined ? [] : [remoteOrigin])],
+    exitCode: 0, on: (event: string, callback: () => void) => signals.set(event, callback) };
   let onClosed!: () => void;
   let execute!: (signal: AbortSignal) => unknown;
   let isShuttingDown!: () => boolean;
@@ -35,7 +36,8 @@ function harness(active = false) {
   };
   const imports: Record<string, unknown> = {
     "./runManager.js": { createWorkflowRunManager(callback: typeof execute) { execute = callback; return manager; } },
-    "./server.js": { createWorkflowServer(value: unknown, origin: string, closing: () => boolean) {
+    "./server.js": { createWorkflowServer(value: unknown, origin: string, closing: () => boolean, configuredRemote?: string) {
+      assert.equal(configuredRemote, remoteOrigin);
       isShuttingDown = closing;
       assert.equal(value, manager); assert.equal(origin, "http://127.0.0.1:3210"); return server;
     } },
@@ -69,6 +71,12 @@ test("web entry point binds loopback without executing its workflow at startup",
   assert.match(h.logs[0]!, /listening at http:\/\/127\.0\.0\.1:3210/);
   await h.execute(new AbortController().signal);
   assert.equal(h.calls.execute, 1);
+});
+
+test("web entry point forwards an optional remote origin while still binding loopback", () => {
+  const h = harness(false, "https://jarvis.example.ts.net");
+  assert.equal(h.calls.execute, 0);
+  assert.equal(h.isShuttingDown(), false);
 });
 
 test("both shutdown signals cancel active work once and clear the connection timer", () => {

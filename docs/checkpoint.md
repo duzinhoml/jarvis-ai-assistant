@@ -2,16 +2,16 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 28: Prepare the JARVIS coding session from a local browser, with cancellation, step outcomes, and a checkpoint briefing.
+Mark II, Milestone 29: Access the coding-session workflow privately from an iPhone through Tailscale Serve while preserving local access.
 
 ## Last completed step
 
-Browser acceptance passed. Automated coverage includes cancellation races, request protections, startup, shutdown, and blocking new work during shutdown.
+Phone preparation, cellular access, disconnect/reconnect, and server recovery passed. Exact remote-origin checks and compatibility have regression coverage.
 
 ## Next small step
 
-Review and commit Milestone 28, including src/web, its regression tests, and updated documentation.
+Review and commit Milestone 29's remote-origin support, tests, and setup documentation.
 
 ## Known blockers
 
-No known blocker within this local interface. Phone access, remote authentication, and persistent run history remain future work.
+No known blocker within private phone access. A third authenticated device was not live-tested. Tailscale policy controls device authorization.

@@ -23,6 +23,7 @@ export const createWorkflowServer = (
   manager: WorkflowRunManager,
   expectedOrigin: string,
   isShuttingDown: () => boolean = () => false,
+  remoteOrigin?: string,
 ) => {
   const originUrl = new URL(expectedOrigin);
 
@@ -46,25 +47,54 @@ export const createWorkflowServer = (
 
   const expectedHost = originUrl.host;
 
+  const originByHost = new Map<string, string>([
+    [expectedHost, expectedOrigin],
+  ]);
+
+  if (remoteOrigin !== undefined) {
+    const remoteUrl = new URL(remoteOrigin);
+    if (
+      remoteUrl.protocol !== "https:" ||
+      !remoteUrl.hostname.endsWith(".ts.net") ||
+      remoteUrl.port !== ""
+    ) {
+      throw new Error(
+        "The remote workflow origin requires HTTPS on a Tailscale hostname using the default port.",
+      );
+    }
+
+    if (remoteOrigin !== remoteUrl.origin) {
+      throw new Error(
+        "The remote workflow origin must contain only the scheme and hostname.",
+      );
+    }
+
+    originByHost.set(remoteUrl.host, remoteOrigin);
+  }
+
   const clientScript = readFileSync(
     new URL("./client.js", import.meta.url),
     "utf8",
   );
 
   return createServer((request, response) => {
-    if (request.headers.host !== expectedHost) {
+    const requestOrigin = originByHost.get(request.headers.host ?? "");
+
+    if (requestOrigin === undefined) {
       sendJson(response, 403, { error: "This host is not allowed." });
       return;
     }
 
     if (isShuttingDown()) {
       response.setHeader("Connection", "close");
-      sendJson(response, 503, { error: "The workflow server is shutting down." });
+      sendJson(response, 503, {
+        error: "The workflow server is shutting down.",
+      });
       return;
     }
 
     if (request.method === "POST") {
-      if (request.headers.origin !== expectedOrigin) {
+      if (request.headers.origin !== requestOrigin) {
         sendJson(response, 403, {
           error: "This request origin is not allowed",
         });

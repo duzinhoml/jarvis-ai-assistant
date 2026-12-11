@@ -11,7 +11,7 @@ import type { WorkflowResult } from "../workflows/types.js";
 const origin = "http://127.0.0.1:3210";
 const host = "127.0.0.1:3210";
 
-function harness(configuredOrigin = origin, isShuttingDown = () => false) {
+function harness(configuredOrigin = origin, isShuttingDown = () => false, remoteOrigin?: string) {
   let finish!: (result: WorkflowResult) => void;
   let signal: AbortSignal | undefined;
   let calls = 0;
@@ -44,7 +44,7 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false) {
   const { createWorkflowServer } = moduleObject.exports as {
     createWorkflowServer: typeof import("../web/server.js").createWorkflowServer;
   };
-  createWorkflowServer(manager, configuredOrigin, isShuttingDown);
+  createWorkflowServer(manager, configuredOrigin, isShuttingDown, remoteOrigin);
 
   function request(method: string, url: string, headers: IncomingHttpHeaders = { host }) {
     const response = {
@@ -73,6 +73,85 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false) {
   return { request, post, manager, calls: () => calls, signal: () => signal,
     finish: (result: WorkflowResult) => finish(result) };
 }
+
+test("remote origin configuration requires a canonical HTTPS Tailscale address", () => {
+  for (const value of ["http://jarvis.example.ts.net", "https://example.com",
+    "https://jarvis.example.ts.net.attacker.example", "https://jarvis.example.ts.net:8443",
+    "https://jarvis.example.ts.net/", "https://jarvis.example.ts.net/path",
+    "https://jarvis.example.ts.net?query=1", "https://jarvis.example.ts.net#fragment",
+    "https://synthetic:synthetic@jarvis.example.ts.net", ""]) {
+    assert.throws(() => harness(origin, () => false, value));
+  }
+  assert.doesNotThrow(() => harness(origin, () => false, "https://jarvis.example.ts.net"));
+});
+
+test("remote requests require the exact configured host and its matching origin", () => {
+  const remoteOrigin = "https://jarvis.example.ts.net";
+  const remoteHost = "jarvis.example.ts.net";
+  const h = harness(origin, () => false, remoteOrigin);
+  assert.equal(h.request("GET", "/", { host: remoteHost }).status, 200);
+  assert.equal(h.request("GET", "/api/run", { host }).status, 200);
+  for (const headers of [
+    { host: remoteHost, origin },
+    { host, origin: remoteOrigin },
+    { host: "other.example.ts.net", origin: remoteOrigin },
+    { host: remoteHost },
+    { host: remoteHost, origin: "null" },
+  ]) assert.equal(h.request("POST", "/api/run", {
+    ...headers, "x-jarvis-request": "workflow",
+  }).status, 403);
+  assert.equal(h.request("POST", "/api/run", { host: remoteHost, origin: remoteOrigin }).status, 403);
+  assert.equal(h.calls(), 0);
+  assert.equal(h.request("POST", "/api/run", {
+    host: remoteHost, origin: remoteOrigin, "x-jarvis-request": "workflow",
+  }).status, 202);
+  assert.equal(h.calls(), 1);
+});
+
+test("remote mode stays disabled by default and forwarded headers cannot authorize requests", () => {
+  const h = harness();
+  assert.equal(h.request("GET", "/", { host: "jarvis.example.ts.net" }).status, 403);
+  assert.equal(h.request("POST", "/api/run", {
+    host: "untrusted.example", origin, "x-jarvis-request": "workflow",
+    "x-forwarded-host": host, "x-forwarded-proto": "http",
+  }).status, 403);
+  assert.equal(h.calls(), 0);
+});
+
+test("remote configuration preserves local actions and rejects forwarded-host substitution", () => {
+  const remoteOrigin = "https://jarvis.example.ts.net";
+  const h = harness(origin, () => false, remoteOrigin);
+  assert.equal(h.request("POST", "/api/run", {
+    host, origin: remoteOrigin, "x-forwarded-host": "jarvis.example.ts.net",
+    "x-forwarded-proto": "https", "x-jarvis-request": "workflow",
+  }).status, 403);
+  assert.equal(h.calls(), 0);
+  assert.equal(h.post("/api/run").status, 202);
+  assert.equal(h.calls(), 1);
+});
+
+test("remote cancellation and shutdown retain the same ownership and request protections", async () => {
+  let closing = false;
+  const remoteOrigin = "https://jarvis.example.ts.net";
+  const headers = { host: "jarvis.example.ts.net", origin: remoteOrigin,
+    "x-jarvis-request": "workflow" };
+  const h = harness(origin, () => closing, remoteOrigin);
+  const started = h.request("POST", "/api/run", headers);
+  const cancelPath = `/api/run/${started.body.run.id}/cancel`;
+  assert.equal(h.request("POST", "/api/run", headers).status, 409);
+  assert.equal(h.request("POST", cancelPath, { ...headers, origin }).status, 403);
+  assert.equal(h.signal()?.aborted, false);
+  assert.equal(h.request("POST", cancelPath, headers).status, 202);
+  assert.equal(h.signal()?.aborted, true);
+  h.finish({ status: "completed", steps: [], briefing: "Must not appear" });
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  const final = h.request("GET", "/api/run", headers).body.run;
+  assert.equal(final.status, "cancelled");
+  assert.equal(final.result.briefing, undefined);
+  closing = true;
+  assert.equal(h.request("POST", "/api/run", headers).status, 503);
+  assert.equal(h.calls(), 1);
+});
 
 test("shutdown rejects requests on existing connections without starting another workflow", async () => {
   let closing = false;

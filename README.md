@@ -218,7 +218,7 @@ Retrieval explicitly normalizes `rovers` to `rover` and `boats` to `boat` to han
 
 Apple Music controls require an explicit target, such as “Jarvis, pause Apple Music.” They do not control the YouTube study playlist or other players.
 
-To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **408 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
+To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **414 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
 
 ```bash
 swift native/audio/main.swift --test-streaming-buffer
@@ -242,13 +242,44 @@ The runner and injected dependencies are independent of voice input. This first 
 
 From the JARVIS directory, run `npx tsx src/web/main.ts`, then open **http://127.0.0.1:3210/**. This separate entry point starts the local workflow interface without voice capture, speech providers, model requests, or loading environment files. Click **Prepare coding session** to reuse the existing workflow, view step outcomes, and read the checkpoint briefing. Opening the page only checks status; it does not start work.
 
-The server binds to `127.0.0.1`. It checks the configured Host, and action requests require the exact Origin and workflow request header. No CORS access is enabled. This is a local Mac interface; phone access and remote authentication are future work.
+The server binds to `127.0.0.1`. It checks the configured Host, and action requests require the exact Origin and workflow request header. No CORS access is enabled. Milestone 29 adds optional private phone access through Tailscale Serve, described below.
 
 One workflow may run at a time. The browser polls while running and distinguishes a cancellation request from confirmed cancellation. Cancelling does not undo an accepted workspace-opening request. The page renders checkpoint content as text and clears old results on a new preparation request. Step outcomes become available when the workflow settles, rather than streaming live progress.
 
 Browser requests have a ten-second timeout. Lost responses disable actions and ask you to refresh to check status; actions are never automatically retried. Only the latest run is stored in memory, and server restart clears that record. Ctrl+C or SIGTERM blocks further requests, requests cancellation of active work, and closes HTTP connections with a two-second grace period. This connection grace period is not a deadline for noncooperative workflow dependencies.
 
 Milestone 28 validation includes browser, API, run-manager, and startup/shutdown tests. The full suite now contains **408 isolated regression tests**. User-run checks passed page loading, preparation, connection recovery, missing-checkpoint failure/restoration, and prompt shutdown. Cancellation races and lingering connections are also covered with synthetic tests.
+
+### Private iPhone Access (Milestone 29)
+
+Install Tailscale on the Mac and iPhone and connect both to the same private network. Before enabling Serve, restrict the Tailscale grant to the iPhone's Tailscale address as source, the Mac's Tailscale address as destination, and `tcp:443` as the allowed traffic. Replace the default allow-all grant; adding a narrow grant does not override a broader one. Policy tests should accept iPhone-to-Mac TCP 443 and deny direct TCP 3210. Maintain this policy in Tailscale, with your actual device addresses, rather than committing personal network configuration here.
+
+On the Mac, configure a private background HTTPS proxy:
+
+```sh
+/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg --https=443 http://127.0.0.1:3210
+/Applications/Tailscale.app/Contents/MacOS/Tailscale serve status
+```
+
+Complete any Tailscale HTTPS setup prompt. Enable HTTPS only; keep Funnel disabled. Confirm the status shows a tailnet-only proxy to the local port. Background Serve persists independently of the terminal and can resume after restarts. To disable the HTTPS listener later:
+
+```sh
+/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --https=443 off
+```
+
+Start the JARVIS web server from the repository directory, replacing the example with the exact HTTPS origin displayed by Serve, without a trailing slash:
+
+```sh
+npx tsx src/web/main.ts https://YOUR-MAC.YOUR-NETWORK.ts.net
+```
+
+With Tailscale connected on the iPhone, open that HTTPS address in Safari. `127.0.0.1` on the phone refers to the phone itself. Prepare opens the workspace on the Mac and shows outcomes and the briefing on the phone. The Mac must be awake and online, and its JARVIS web server must be running. To check connectivity without starting work, open the private address followed by `/api/run`.
+
+Without the optional origin argument, the web server remains local-only. With it, the server accepts its fixed local origin plus that one canonical HTTPS `.ts.net` origin on the default port; POST Origin must match the configured Host entry. Forwarded headers do not expand the allowlist. The server still listens only on `127.0.0.1`, and local browser access continues to work.
+
+Authentication and device access restrictions are provided by Tailscale and the saved network policy. Host/Origin checks and the static workflow header protect browser requests; they are not application login credentials. This assumes trusted local software on the Mac and no public proxy/Funnel. There is no separate application login, phone voice mode, automatic Mac wake, automatic JARVIS startup, or cross-process workflow lock. For normal voice use, continue running `npx tsx src/main.ts`; run it in a separate terminal if you also want the web server.
+
+User-run checks passed preparation from the iPhone over Wi-Fi and cellular, disconnected-Tailscale denial and reconnection, and JARVIS-server-unavailable reporting/recovery. Tailscale policy tests passed for the intended HTTPS allowance and backend-port denial. Rejection of a third authenticated device was not live-tested. The complete automated suite contains **414 tests**, with remote-origin validation, exact Host/Origin pairing, local compatibility, remote cancellation/shutdown, and optional startup configuration covered using synthetic addresses. No real account or device configuration is read by those tests.
 
 JARVIS is being developed around several core responsibilities:
 
@@ -343,6 +374,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Extend color/name/purpose follow-up wording, provide standing teaching-preference context across clarification turns, and route exact battery-percentage requests locally (Milestone 26).
 - [x] Add the first local Mark II workflow: request the JARVIS workspace and speak a validated project checkpoint, with step results and cancellation (Milestone 27).
 - [x] Add a local browser interface for preparing and cancelling the coding-session workflow, with status, step outcomes, briefing, request protections, and connection recovery (Milestone 28).
+- [x] Reuse the browser workflow from an iPhone over private Tailscale HTTPS access, preserving loopback binding, exact origin checks, and connection recovery (Milestone 29).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 
