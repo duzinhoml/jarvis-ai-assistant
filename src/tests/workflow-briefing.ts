@@ -1,11 +1,28 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildCheckpointBriefing, formatBriefingSection, MAX_BRIEFING_SECTION_CHARACTERS } from "../workflows/briefing.js";
+import { buildCheckpointBriefing, buildGitStatusBriefing, formatBriefingSection, MAX_BRIEFING_SECTION_CHARACTERS } from "../workflows/briefing.js";
 
 test("briefing sections normalize whitespace and preserve short content", () => {
   assert.equal(formatBriefingSection("  Next step:\n\n  Read\tthe checkpoint.  "), "Next step: Read the checkpoint.");
   assert.equal(formatBriefingSection("None."), "None.");
   assert.equal(formatBriefingSection("x".repeat(160)), "x".repeat(160));
+});
+
+test("Git briefing reports detached HEAD and independent file counts without modifying its input", () => {
+  const summary = { branch: null, stagedFiles: 2, unstagedFiles: 3, untrackedFiles: 1 };
+  const before = structuredClone(summary);
+  assert.deepEqual(buildGitStatusBriefing(summary).split("\n").map(line => line.trim()), [
+    "Git branch: detached HEAD", "Staged files: 2", "Unstaged files: 3", "Untracked files: 1",
+  ]);
+  assert.deepEqual(summary, before);
+});
+
+test("Git briefing bounds long branch labels without removing its file counts", () => {
+  const summary = { branch: "feature/" + "x".repeat(200), stagedFiles: 0, unstagedFiles: 0, untrackedFiles: 0 };
+  const lines = buildGitStatusBriefing(summary).split("\n").map(line => line.trim());
+  assert.equal(lines[0]!.slice("Git branch: ".length).length, 160);
+  assert.ok(lines[0]!.endsWith("..."));
+  assert.equal(lines[3], "Untracked files: 0");
 });
 
 test("long briefing sections use a word boundary and a visible truncation marker", () => {

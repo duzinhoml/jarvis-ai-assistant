@@ -1,6 +1,7 @@
 export type WorkflowStepId =
   | "open_workspace"
   | "read_checkpoint"
+  | "read_git_status"
   | "prepare_briefing";
 
 export type WorkflowStepStatus =
@@ -40,4 +41,15 @@ export type CodingSessionDependencies = {
     workspacePath: string,
     signal?: AbortSignal,
   ) => Promise<string>;
+  readGitStatus: (
+    workspacePath: string,
+    signal?: AbortSignal,
+  ) => Promise<string>;
+};
+
+export type GitStatusSummary = {
+  branch: string | null;
+  stagedFiles: number;
+  unstagedFiles: number;
+  untrackedFiles: number;
 };

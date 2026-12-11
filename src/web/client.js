@@ -115,6 +115,7 @@ const renderRun = (run) => {
   }
 
   const stepLabels = {
+    read_git_status: "Read Git status",
     open_workspace: "Open workspace",
     read_checkpoint: "Read checkpoint",
     prepare_briefing: "Prepare briefing",

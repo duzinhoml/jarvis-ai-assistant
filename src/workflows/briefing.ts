@@ -1,4 +1,4 @@
-import type { ProjectCheckpoint } from "./types.js";
+import type { ProjectCheckpoint, GitStatusSummary } from "./types.js";
 
 export const MAX_BRIEFING_SECTION_CHARACTERS: number = 160;
 
@@ -25,4 +25,16 @@ export const buildCheckpointBriefing = (
     Last completed step: ${formatBriefingSection(checkpoint.lastCompletedStep)}
     Next step: ${formatBriefingSection(checkpoint.nextStep)}
     Known blockers: ${formatBriefingSection(checkpoint.blockers)}`;
+};
+
+export const buildGitStatusBriefing = (summary: GitStatusSummary): string => {
+  const branchLabel =
+    summary.branch === null
+      ? "detached HEAD"
+      : formatBriefingSection(summary.branch);
+
+  return `Git branch: ${branchLabel}
+    Staged files: ${summary.stagedFiles}
+    Unstaged files: ${summary.unstagedFiles}
+    Untracked files: ${summary.untrackedFiles}`;
 };

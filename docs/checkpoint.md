@@ -2,16 +2,16 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 29: Access the coding-session workflow privately from an iPhone through Tailscale Serve while preserving local access.
+Mark II, Milestone 30: Add a read-only Git branch and file-count summary to the shared coding-session briefing.
 
 ## Last completed step
 
-Phone preparation, cellular access, disconnect/reconnect, and server recovery passed. Exact remote-origin checks and compatibility have regression coverage.
+430 tests and live browser, phone, voice, and interruption checks passed. Four-step results include Git status before the checkpoint briefing.
 
 ## Next small step
 
-Review and commit Milestone 29's remote-origin support, tests, and setup documentation.
+Review and commit Milestone 30, including the new Git parser and its tests, workflow integration, and documentation.
 
 ## Known blockers
 
-No known blocker within private phone access. A third authenticated device was not live-tested. Tailscale policy controls device authorization.
+No known blocker within this summary. Merge-conflict records fail explicitly; conflict summaries and continuous Git monitoring remain future work.

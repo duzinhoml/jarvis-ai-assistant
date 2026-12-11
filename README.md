@@ -218,7 +218,7 @@ Retrieval explicitly normalizes `rovers` to `rover` and `boats` to `boat` to han
 
 Apple Music controls require an explicit target, such as “Jarvis, pause Apple Music.” They do not control the YouTube study playlist or other players.
 
-To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **414 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
+To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **430 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
 
 ```bash
 swift native/audio/main.swift --test-streaming-buffer
@@ -234,7 +234,19 @@ The workspace is derived from the workflow module's location, not spoken input o
 
 Each section is whitespace-normalized and capped at 160 characters, including `...` when shortened. Keep checkpoint entries concise to avoid cutoffs. A structured `[workflow]` log records overall and per-step outcomes. Opening success means macOS accepted the request, not that JARVIS visually verified the window. A read or briefing failure preserves earlier completed steps and stops later work. Interruption stops remaining steps or speech but does not undo an already-opened workspace.
 
-The runner and injected dependencies are independent of voice input. This first Mark II workflow does not provide phone access, remote execution, Git-status briefing, automatic checkpoint updates, arbitrary command execution, or code editing. The parser and adapter do not impose a separate file-size limit or resolve arbitrary Markdown semantics; use the designated small checkpoint file. Opening uses the existing macOS application mechanism and has no independent execution deadline beyond cancellation.
+The runner and injected dependencies are independent of voice input. Milestone 27 introduced the local voice workflow; Milestone 29 added private phone access, and Milestone 30 adds the Git-status briefing described below. Automatic checkpoint updates, arbitrary command execution, and code editing remain outside this workflow. The checkpoint parser and reader do not impose a separate file-size limit or resolve arbitrary Markdown semantics; use the designated small checkpoint file. Opening uses the existing macOS application mechanism and has no independent execution deadline beyond cancellation.
+
+### Git Status in the Coding-Session Briefing (Milestone 30)
+
+Prepare now has four steps: open the workspace, read the checkpoint, read Git status, and prepare the combined briefing. Existing voice, local browser, and private iPhone entry points use the same runner. Git branch and staged/unstaged/untracked counts appear before the checkpoint sections, including the next small step. The browser labels the added step **Read Git status**. No new launch command or phone configuration is required.
+
+The Git adapter runs the fixed command `git --no-optional-locks status --porcelain=v2 --branch -z --untracked-files=all` in the configured workspace using separate process arguments, a five-second timeout, a one-MiB output limit, and the workflow's cancellation signal. It does not stage, commit, fetch, pull, push, or change the branch. `--no-optional-locks` disables Git's optional index-refresh write. Cancellation and process failures propagate to the runner; raw process errors and Git output are not included in workflow diagnostics or spoken responses.
+
+The separate parser reads NUL-separated porcelain-v2 records. It requires branch information, represents detached HEAD as a null branch, counts both sides of a staged/unstaged change independently, and consumes a rename/copy's original path without counting it as another file. Untracked files are counted individually; ignored entries, if supplied, are skipped. A file with staged changes and further edits contributes to both staged and unstaged counts, so those numbers are not a unique-file total. Submodule entries represent the submodule path, not a recursive count of its files. The briefing includes no Git filenames, hashes, diffs, or file contents; long branch labels use the existing 160-character section limit.
+
+Git errors, malformed/truncated output, and unsupported records such as merge conflicts fail the Git step and skip briefing preparation. They never substitute zero counts or claim a clean repository. Earlier completed steps remain visible, and cancellation does not undo an accepted workspace opening. Cancellation before or during Git reading suppresses the combined briefing, even if the reader returns successfully after abort. Valid Git output followed by an invalid checkpoint fails briefing preparation while retaining the completed Git step.
+
+Validation: **430 automated tests**, TypeScript, JavaScript syntax, and whitespace checks. Git tests use synthetic status output and substituted process execution rather than reading the user's working tree or running Git against it. User-run checks passed four-step results and branch/count comparison in the browser, private iPhone display, the spoken combined briefing and return to readiness, and interruption by a replacement time command without resuming the old briefing. Git process failure, invalid/conflicted output, and cancellation races were tested synthetically. Git status is a snapshot; it is refreshed on the next explicit Prepare request rather than continuously monitored.
 
 ## Architecture
 
@@ -248,7 +260,7 @@ One workflow may run at a time. The browser polls while running and distinguishe
 
 Browser requests have a ten-second timeout. Lost responses disable actions and ask you to refresh to check status; actions are never automatically retried. Only the latest run is stored in memory, and server restart clears that record. Ctrl+C or SIGTERM blocks further requests, requests cancellation of active work, and closes HTTP connections with a two-second grace period. This connection grace period is not a deadline for noncooperative workflow dependencies.
 
-Milestone 28 validation includes browser, API, run-manager, and startup/shutdown tests. The full suite now contains **408 isolated regression tests**. User-run checks passed page loading, preparation, connection recovery, missing-checkpoint failure/restoration, and prompt shutdown. Cancellation races and lingering connections are also covered with synthetic tests.
+Milestone 28 validation includes browser, API, run-manager, and startup/shutdown tests. At that milestone's completion, the full suite contained **408 isolated regression tests**. User-run checks passed page loading, preparation, connection recovery, missing-checkpoint failure/restoration, and prompt shutdown. Cancellation races and lingering connections are also covered with synthetic tests.
 
 ### Private iPhone Access (Milestone 29)
 
@@ -279,7 +291,7 @@ Without the optional origin argument, the web server remains local-only. With it
 
 Authentication and device access restrictions are provided by Tailscale and the saved network policy. Host/Origin checks and the static workflow header protect browser requests; they are not application login credentials. This assumes trusted local software on the Mac and no public proxy/Funnel. There is no separate application login, phone voice mode, automatic Mac wake, automatic JARVIS startup, or cross-process workflow lock. For normal voice use, continue running `npx tsx src/main.ts`; run it in a separate terminal if you also want the web server.
 
-User-run checks passed preparation from the iPhone over Wi-Fi and cellular, disconnected-Tailscale denial and reconnection, and JARVIS-server-unavailable reporting/recovery. Tailscale policy tests passed for the intended HTTPS allowance and backend-port denial. Rejection of a third authenticated device was not live-tested. The complete automated suite contains **414 tests**, with remote-origin validation, exact Host/Origin pairing, local compatibility, remote cancellation/shutdown, and optional startup configuration covered using synthetic addresses. No real account or device configuration is read by those tests.
+User-run checks passed preparation from the iPhone over Wi-Fi and cellular, disconnected-Tailscale denial and reconnection, and JARVIS-server-unavailable reporting/recovery. Tailscale policy tests passed for the intended HTTPS allowance and backend-port denial. Rejection of a third authenticated device was not live-tested. At Milestone 29 completion, the automated suite contained **414 tests**, with remote-origin validation, exact Host/Origin pairing, local compatibility, remote cancellation/shutdown, and optional startup configuration covered using synthetic addresses. No real account or device configuration is read by those tests.
 
 JARVIS is being developed around several core responsibilities:
 
@@ -375,6 +387,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Add the first local Mark II workflow: request the JARVIS workspace and speak a validated project checkpoint, with step results and cancellation (Milestone 27).
 - [x] Add a local browser interface for preparing and cancelling the coding-session workflow, with status, step outcomes, briefing, request protections, and connection recovery (Milestone 28).
 - [x] Reuse the browser workflow from an iPhone over private Tailscale HTTPS access, preserving loopback binding, exact origin checks, and connection recovery (Milestone 29).
+- [x] Add a read-only Git branch and file-count summary to the shared coding-session briefing, with bounded process execution and explicit failure/cancellation outcomes (Milestone 30).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 

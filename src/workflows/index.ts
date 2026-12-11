@@ -10,6 +10,7 @@ import type {
   ProjectCheckpoint,
   CodingSessionConfig,
   CodingSessionDependencies,
+  GitStatusSummary,
 } from "./types.js";
 
 export {
@@ -26,4 +27,5 @@ export type {
   ProjectCheckpoint,
   CodingSessionConfig,
   CodingSessionDependencies,
+  GitStatusSummary,
 };

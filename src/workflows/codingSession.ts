@@ -5,7 +5,8 @@ import type {
   WorkflowStepResult,
 } from "./types.js";
 import { parseProjectCheckpoint } from "./checkpoint.js";
-import { buildCheckpointBriefing } from "./briefing.js";
+import { buildCheckpointBriefing, buildGitStatusBriefing } from "./briefing.js";
+import { parseGitStatus } from "./gitStatus.js";
 
 export const prepareCodingSession = async (
   config: CodingSessionConfig,
@@ -28,6 +29,11 @@ export const prepareCodingSession = async (
           step: "read_checkpoint",
           status: "skipped",
           message: "Checkpoint reading was skipped.",
+        },
+        {
+          step: "read_git_status",
+          status: "skipped",
+          message: "Git status reading was skipped.",
         },
         {
           step: "prepare_briefing",
@@ -58,6 +64,11 @@ export const prepareCodingSession = async (
             message: "Checkpoint reading was skipped.",
           },
           {
+            step: "read_git_status",
+            status: "skipped",
+            message: "Git status reading was skipped.",
+          },
+          {
             step: "prepare_briefing",
             status: "skipped",
             message: "Briefing preparation was skipped.",
@@ -79,6 +90,11 @@ export const prepareCodingSession = async (
           step: "read_checkpoint",
           status: "skipped",
           message: "Checkpoint reading was skipped.",
+        },
+        {
+          step: "read_git_status",
+          status: "skipped",
+          message: "Git status reading was skipped.",
         },
         {
           step: "prepare_briefing",
@@ -108,6 +124,11 @@ export const prepareCodingSession = async (
             "Coding-session preparation was cancelled before reading the checkpoint.",
         },
         {
+          step: "read_git_status",
+          status: "skipped",
+          message: "Git status reading was skipped.",
+        },
+        {
           step: "prepare_briefing",
           status: "skipped",
           message: "Briefing preparation was skipped.",
@@ -135,6 +156,11 @@ export const prepareCodingSession = async (
             message: "Checkpoint reading was cancelled.",
           },
           {
+            step: "read_git_status",
+            status: "skipped",
+            message: "Git status reading was skipped.",
+          },
+          {
             step: "prepare_briefing",
             status: "skipped",
             message: "Briefing preparation was skipped.",
@@ -151,6 +177,11 @@ export const prepareCodingSession = async (
           step: "read_checkpoint",
           status: "failed",
           message: "The project checkpoint could not be read.",
+        },
+        {
+          step: "read_git_status",
+          status: "skipped",
+          message: "Git status reading was skipped.",
         },
         {
           step: "prepare_briefing",
@@ -173,14 +204,95 @@ export const prepareCodingSession = async (
       steps: [
         ...steps,
         {
-          step: "prepare_briefing",
+          step: "read_git_status",
           status: "cancelled",
           message:
-            "Coding-session preparation was cancelled before preparing the briefing.",
+            "Coding-session preparation was cancelled before reading Git status.",
+        },
+        {
+          step: "prepare_briefing",
+          status: "skipped",
+          message: "Briefing preparation was skipped.",
         },
       ],
     };
   }
+
+  // Read Git Status
+  let gitStatusContent: string;
+  try {
+    gitStatusContent = await dependencies.readGitStatus(
+      config.workspacePath,
+      signal,
+    );
+  } catch (error) {
+    const cancelled = signal?.aborted === true;
+
+    return {
+      status: cancelled ? "cancelled" : "failed",
+      steps: [
+        ...steps,
+        {
+          step: "read_git_status",
+          status: cancelled ? "cancelled" : "failed",
+          message: cancelled
+            ? "Git status reading was cancelled."
+            : "Git status could not be read. Check Git availability and the configured workspace.",
+        },
+        {
+          step: "prepare_briefing",
+          status: "skipped",
+          message: "Briefing preparation was skipped.",
+        },
+      ],
+    };
+  }
+
+  if (signal?.aborted) {
+    return {
+      status: "cancelled",
+      steps: [
+        ...steps,
+        {
+          step: "read_git_status",
+          status: "cancelled",
+          message: "Git status reading was cancelled.",
+        },
+        {
+          step: "prepare_briefing",
+          status: "skipped",
+          message: "Briefing preparation was skipped.",
+        },
+      ],
+    };
+  }
+
+  const gitSummary = parseGitStatus(gitStatusContent);
+  if (gitSummary === undefined) {
+    return {
+      status: "failed",
+      steps: [
+        ...steps,
+        {
+          step: "read_git_status",
+          status: "failed",
+          message:
+            "Git status could not be summarized. The output was invalid or contained unsupported entries, such as merge conflicts.",
+        },
+        {
+          step: "prepare_briefing",
+          status: "skipped",
+          message: "Briefing preparation was skipped.",
+        },
+      ],
+    };
+  }
+
+  steps.push({
+    step: "read_git_status",
+    status: "completed",
+    message: "Git status was read and summarized.",
+  });
 
   //   Prepare Briefing
   const checkpoint = parseProjectCheckpoint(checkpointContent);
@@ -199,7 +311,7 @@ export const prepareCodingSession = async (
     };
   }
 
-  const briefing = buildCheckpointBriefing(checkpoint);
+  const briefing = `${buildGitStatusBriefing(gitSummary)}\n\n${buildCheckpointBriefing(checkpoint)}`;
   steps.push({
     status: "completed",
     step: "prepare_briefing",
