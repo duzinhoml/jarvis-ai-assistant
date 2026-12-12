@@ -1,12 +1,7 @@
-import type { WorkflowStatus, WorkflowResult } from "../workflows/index.js";
+import type {
+  WorkflowRunStatus,
+  WorkflowRun,
+  WorkflowExecutor,
+} from "../workflows/runTypes.js";
 
-export type WorkflowRunStatus = "running" | WorkflowStatus;
-
-export type WorkflowRun = {
-  id: string;
-  status: WorkflowRunStatus;
-  result?: WorkflowResult;
-  message?: string;
-};
-
-export type WorkflowExecutor = (signal: AbortSignal) => Promise<WorkflowResult>;
+export type { WorkflowRunStatus, WorkflowRun, WorkflowExecutor };

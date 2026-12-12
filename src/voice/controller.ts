@@ -49,11 +49,8 @@ import {
   getNextMemorySubjectRequest,
 } from "../memory/index.js";
 import { performance } from "node:perf_hooks";
-import {
-  prepareCodingSession,
-  codingSessionConfig,
-  macCodingSessionDependencies,
-} from "../workflows/index.js";
+import { requestCodingSession } from "../workflows/index.js";
+import { buildWorkflowResponse } from "./workflowResponse.js";
 
 export const startVoiceController = async (): Promise<void> => {
   // Loading Conversation History
@@ -903,9 +900,7 @@ export const startVoiceController = async (): Promise<void> => {
 
       if (classification.status === "COMMAND") {
         if (classification.command === "PREPARE_CODING_SESSION") {
-          const workflowResult = await prepareCodingSession(
-            codingSessionConfig,
-            macCodingSessionDependencies,
+          const workflowOutcome = await requestCodingSession(
             requestController.signal,
           );
 
@@ -913,30 +908,21 @@ export const startVoiceController = async (): Promise<void> => {
             commandSessionId !== sessionId ||
             isShuttingDown ||
             requestController.signal.aborted ||
-            workflowResult.status === "cancelled"
+            workflowOutcome.status === "cancelled"
           ) {
             return;
           }
 
-          const failedStep = workflowResult.steps.find((step) => {
-            return step.status === "failed";
-          });
+          const workflowResponse = buildWorkflowResponse(workflowOutcome);
+          if (!workflowResponse) return;
 
-          const workflowResponse =
-            workflowResult.status === "completed" &&
-            workflowResult.briefing?.trim().length
-              ? `The workspace-opening request was accepted, Sir. ${workflowResult.briefing}`
-              : `I couldn't finish preparing your coding session, Sir. ${failedStep?.message ?? "No briefing was produced."}`;
-
-          console.log("[workflow]", {
+          console.log("[workflow-client]", {
             requestId: commandSessionId,
-            workflow: "prepare_coding_session",
-            status: workflowResult.status,
-            steps: workflowResult.steps.map(({ step, status, message }) => ({
-              step,
-              status,
-              message,
-            })),
+            status: workflowOutcome.status,
+            runId:
+              workflowOutcome.status === "finished"
+                ? workflowOutcome.run.id
+                : undefined,
           });
           state = "SPEAKING";
           console.log("JARVIS is speaking...");

@@ -2,16 +2,16 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 30: Add a read-only Git branch and file-count summary to the shared coding-session briefing.
+Mark II, Milestone 31: Give voice and browser one workflow owner, with run-specific results and cancellation.
 
 ## Last completed step
 
-430 tests and live browser, phone, voice, and interruption checks passed. Four-step results include Git status before the checkpoint briefing.
+Shared-service live checks and deterministic coordination tests passed. Voice no longer executes Prepare independently.
 
 ## Next small step
 
-Review and commit Milestone 30, including the new Git parser and its tests, workflow integration, and documentation.
+Review and commit Milestone 31, including shared ownership, lost-acknowledgment recovery, request fencing, and regression tests.
 
 ## Known blockers
 
-No known blocker within this summary. Merge-conflict records fail explicitly; conflict summaries and continuous Git monitoring remain future work.
+No known execution blocker. History is in memory; service outages or restarts can still leave outcomes unconfirmed.

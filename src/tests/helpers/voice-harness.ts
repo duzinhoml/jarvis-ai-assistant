@@ -11,7 +11,8 @@ import { containsWakeWord, removeWakeWord } from "../../voice/wakeWord.js";
 import * as memory from "../../memory/index.js";
 import type { ClassificationResult } from "../../commands/classifier.js";
 import type { ConversationTurn } from "../../conversation/history.js";
-import type { WorkflowResult } from "../../workflows/types.js";
+import type { WorkflowClientOutcome } from "../../workflows/runTypes.js";
+import { buildWorkflowResponse } from "../../voice/workflowResponse.js";
 import { waitForAbort } from "./request-harness.js";
 
 type ConversationCall = {
@@ -24,7 +25,7 @@ type ConversationCall = {
   onPlaybackRequested: (() => void) | undefined;
 };
 type Options = {
-  workflow?: (signal?: AbortSignal) => Promise<WorkflowResult>;
+  workflowClient?: (signal?: AbortSignal) => Promise<WorkflowClientOutcome>;
   speak?: (text: string) => Promise<boolean>;
   memoryFacts?: memory.MemoryFact[];
   sendNative?: (command: NativePlaybackCommand) => Promise<void>;
@@ -84,14 +85,14 @@ export async function voiceHarness(options: Options = {}) {
 
   const imports: Record<string, unknown> = {
     "../workflows/index.js": {
-      codingSessionConfig: { workspacePath: "/synthetic/project" },
-      macCodingSessionDependencies: {},
-      prepareCodingSession: async (_config: unknown, _dependencies: unknown, signal?: AbortSignal) => {
+      prepareCodingSession: () => { throw new Error("Voice must not execute a workflow directly"); },
+      requestCodingSession: async (signal?: AbortSignal) => {
         workflowSignals.push(signal);
-        if (!options.workflow) throw new Error("Unexpected workflow request");
-        return options.workflow(signal);
+        if (!options.workflowClient) throw new Error("Unexpected workflow client request");
+        return options.workflowClient(signal);
       },
     },
+    "./workflowResponse.js": { buildWorkflowResponse },
     "../audio/index.js": {
       startMicrophone: () => child,
       isNativePlaybackEvent,

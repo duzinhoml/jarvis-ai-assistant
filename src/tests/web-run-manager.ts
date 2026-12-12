@@ -116,3 +116,116 @@ test("an exception after requested cancellation is reported as cancellation", as
   assert.ok(manager.startRun());
   await flush();
 });
+
+test("run-ID lookup preserves an earlier outcome when a newer run becomes current", async () => {
+  let number = 0;
+  const manager = createWorkflowRunManager(async () => ({
+    status: "completed", steps: [], briefing: `Synthetic result ${++number}`,
+  }));
+  assert.equal(manager.getRun("missing"), undefined);
+  const first = manager.startRun()!;
+  assert.equal(manager.getRun(first.id)?.status, "running");
+  await flush();
+  const second = manager.startRun()!;
+  await flush();
+  assert.equal(manager.getCurrentRun()?.id, second.id);
+  assert.equal(manager.getRun(first.id)?.result?.briefing, "Synthetic result 1");
+  assert.equal(manager.getRun(second.id)?.result?.briefing, "Synthetic result 2");
+  const snapshot = manager.getRun(first.id)!;
+  snapshot.status = "failed";
+  snapshot.result!.briefing = "Changed outside the manager";
+  assert.equal(manager.getRun(first.id)?.status, "completed");
+  assert.equal(manager.getRun(first.id)?.result?.briefing, "Synthetic result 1");
+});
+
+test("bounded history evicts oldest completed runs while retaining the active run", async () => {
+  const pending = deferred<WorkflowResult>();
+  let calls = 0;
+  const manager = createWorkflowRunManager(async () => {
+    if (++calls === 22) return pending.promise;
+    return { status: "completed", steps: [] };
+  });
+  const ids: string[] = [];
+  for (let i = 0; i < 21; i++) {
+    ids.push(manager.startRun()!.id);
+    await flush();
+  }
+  assert.equal(manager.getRun(ids[0]!), undefined);
+  assert.equal(ids.filter(id => manager.getRun(id) !== undefined).length, 20);
+  const active = manager.startRun()!;
+  assert.equal(manager.getRun(ids[1]!), undefined);
+  assert.equal(manager.getRun(active.id)?.status, "running");
+  assert.equal(manager.startRun(), undefined);
+  assert.equal(manager.cancelRun(ids.at(-1)!), false);
+  assert.equal(manager.getRun(active.id)?.status, "running");
+  pending.resolve({ status: "completed", steps: [] });
+  await flush();
+  assert.equal(manager.getRun(active.id)?.status, "completed");
+});
+
+test("an admission ID is idempotent before and after completion, even while another run is active", async () => {
+  let calls = 0;
+  const manager = createWorkflowRunManager(async () => { calls++; return { status: "completed", steps: [] }; });
+  const admission = { ...manager.getAdmissionState(), id: "12345678-1234-4234-8234-123456789abc" };
+  const first = manager.startRun(admission)!;
+  assert.equal(manager.startRun(admission)?.id, first.id);
+  assert.equal(calls, 1);
+  await flush();
+  const next = manager.startRun()!;
+  assert.equal(manager.startRun(admission)?.status, "completed");
+  assert.equal(manager.getCurrentRun()?.id, next.id);
+  assert.equal(calls, 2);
+  await flush();
+});
+
+test("cancellation fences a delayed admission even after its cancelled record is evicted", async () => {
+  let calls = 0;
+  const manager = createWorkflowRunManager(async () => { calls++; return { status: "completed", steps: [] }; });
+  const admission = { ...manager.getAdmissionState(), id: "12345678-1234-4234-8234-123456789abc" };
+  assert.equal(manager.cancelAdmission(admission), true);
+  assert.equal(manager.startRun(admission)?.status, "cancelled");
+  assert.equal(calls, 0);
+  for (let i = 0; i < 21; i++) { manager.startRun(); await flush(); }
+  assert.equal(manager.getRun(admission.id), undefined);
+  assert.equal(manager.startRun(admission), undefined);
+  assert.equal(calls, 21);
+});
+
+test("an admission cannot be reused on a restarted service or cancel its new work", () => {
+  const old = createWorkflowRunManager(async () => ({ status: "completed", steps: [] }));
+  const admission = { ...old.getAdmissionState(), id: "12345678-1234-4234-8234-123456789abc" };
+  let calls = 0;
+  const current = createWorkflowRunManager(async () => { calls++; return { status: "completed", steps: [] }; });
+  assert.equal(current.startRun(admission), undefined);
+  assert.equal(current.cancelAdmission(admission), false);
+  assert.equal(calls, 0);
+});
+
+test("a cancelled unused admission cannot cancel a browser run that consumed its slot", async () => {
+  const pending = deferred<WorkflowResult>();
+  let signal: AbortSignal | undefined;
+  const manager = createWorkflowRunManager(async value => { signal = value; return pending.promise; });
+  const admission = { ...manager.getAdmissionState(), id: "12345678-1234-4234-8234-123456789abc" };
+  const browser = manager.startRun()!;
+  assert.equal(manager.cancelAdmission(admission), true);
+  assert.equal(manager.startRun(admission), undefined);
+  assert.equal(signal?.aborted, false);
+  assert.equal(manager.getCurrentRun()?.id, browser.id);
+  pending.resolve({ status: "completed", steps: [] }); await flush();
+});
+
+test("cancellation records remain bounded without evicting an older active run", async () => {
+  const pending = deferred<WorkflowResult>();
+  const manager = createWorkflowRunManager(() => pending.promise);
+  const active = manager.startRun()!;
+  const ids: string[] = [];
+  for (let i = 0; i < 25; i++) {
+    const id = `12345678-1234-4234-8234-${String(i).padStart(12, "0")}`;
+    ids.push(id);
+    assert.equal(manager.cancelAdmission({ ...manager.getAdmissionState(), id }), true);
+  }
+  assert.equal(manager.getRun(active.id)?.status, "running");
+  assert.equal(manager.getCurrentRun()?.id, active.id);
+  assert.equal(ids.filter(id => manager.getRun(id)).length, 19);
+  pending.resolve({ status: "completed", steps: [] }); await flush();
+});

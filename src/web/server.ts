@@ -1,9 +1,39 @@
-import { createServer, type ServerResponse } from "node:http";
+import {
+  createServer,
+  type ServerResponse,
+  type IncomingHttpHeaders,
+} from "node:http";
+import type { WorkflowAdmission } from "../workflows/runTypes.js";
 import type { createWorkflowRunManager } from "./runManager.js";
 import { renderWorkflowPage } from "./page.js";
 import { readFileSync } from "node:fs";
 
 type WorkflowRunManager = ReturnType<typeof createWorkflowRunManager>;
+
+const uuidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const readAdmission = (
+  headers: IncomingHttpHeaders,
+): WorkflowAdmission | null | undefined => {
+  const id = headers["x-jarvis-run-id"];
+  const serviceId = headers["x-jarvis-service-id"];
+  const rawSequence = headers["x-jarvis-sequence"];
+  if (id === undefined && serviceId === undefined && rawSequence === undefined)
+    return undefined;
+  if (
+    typeof id !== "string" ||
+    !uuidPattern.test(id) ||
+    typeof serviceId !== "string" ||
+    !uuidPattern.test(serviceId) ||
+    typeof rawSequence !== "string" ||
+    !/^(0|[1-9][0-9]*)$/.test(rawSequence) ||
+    !Number.isSafeInteger(Number(rawSequence))
+  ) {
+    return null;
+  }
+
+  return { id, serviceId, sequence: Number(rawSequence) };
+};
 
 const sendJson = (
   response: ServerResponse,
@@ -132,12 +162,72 @@ export const createWorkflowServer = (
     }
 
     if (request.method === "GET" && request.url === "/api/run") {
-      sendJson(response, 200, { run: manager.getCurrentRun() ?? null });
+      sendJson(response, 200, {
+        run: manager.getCurrentRun() ?? null,
+        admission: manager.getAdmissionState(),
+      });
+      return;
+    }
+
+    const lookupRunId = request.url?.match(
+      /^\/api\/run\/([0-9a-f-]{36})$/,
+    )?.[1];
+
+    if (request.method === "GET" && lookupRunId !== undefined) {
+      const expectedService = request.headers["x-jarvis-service-id"];
+      if (
+        expectedService !== undefined &&
+        expectedService !== manager.getAdmissionState().serviceId
+      ) {
+        sendJson(response, 412, {
+          error:
+            "The workflow service has restarted. Check its current status.",
+        });
+
+        return;
+      }
+      const run = manager.getRun(lookupRunId);
+      run
+        ? sendJson(response, 200, { run })
+        : sendJson(response, 404, {
+            error: "The requested workflow run is unavailable.",
+          });
+
       return;
     }
 
     if (request.method === "POST" && request.url === "/api/run") {
-      const run = manager.startRun();
+      const admission = readAdmission(request.headers);
+      if (admission === null) {
+        sendJson(response, 400, {
+          error: "The workflow admission headers are invalid.",
+        });
+        return;
+      }
+      if (
+        admission &&
+        admission.serviceId !== manager.getAdmissionState().serviceId
+      ) {
+        sendJson(response, 412, {
+          error:
+            "The workflow service has restarted. Check its current status.",
+        });
+        return;
+      }
+      if (
+        admission &&
+        !manager.getRun(admission.id) &&
+        admission.sequence !== manager.getAdmissionState().sequence
+      ) {
+        const busy = manager.getCurrentRun()?.status === "running";
+        sendJson(response, busy ? 409 : 410, {
+          error: busy
+            ? "A workflow is already running"
+            : "The workflow admission has expired. Check its current status.",
+        });
+        return;
+      }
+      const run = manager.startRun(admission ?? undefined);
       if (run === undefined) {
         sendJson(response, 409, { error: "A workflow is already running" });
         return;
@@ -152,7 +242,26 @@ export const createWorkflowServer = (
     )?.[1];
 
     if (request.method === "POST" && cancelRunId !== undefined) {
-      const result = manager.cancelRun(cancelRunId);
+      const admission = readAdmission(request.headers);
+      if (admission === null || (admission && admission.id !== cancelRunId)) {
+        sendJson(response, 400, {
+          error: "The workflow admission headers are invalid.",
+        });
+        return;
+      }
+      if (
+        admission &&
+        admission.serviceId !== manager.getAdmissionState().serviceId
+      ) {
+        sendJson(response, 412, {
+          error:
+            "The workflow service has restarted. Check its current status.",
+        });
+        return;
+      }
+      const result = admission
+        ? manager.cancelAdmission(admission)
+        : manager.cancelRun(cancelRunId);
       if (!result) {
         sendJson(response, 409, { error: "No matching workflow is running." });
         return;
@@ -160,7 +269,9 @@ export const createWorkflowServer = (
 
       sendJson(response, 202, {
         message: "Cancellation requested. Waiting for the workflow to stop.",
-        run: manager.getCurrentRun() ?? null,
+        run: admission
+          ? (manager.getRun(admission.id) ?? null)
+          : (manager.getCurrentRun() ?? null),
       });
       return;
     }

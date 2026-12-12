@@ -12,11 +12,14 @@ import type {
   CodingSessionDependencies,
   GitStatusSummary,
 } from "./types.js";
+import { requestCodingSession } from "./client.js";
+import type { WorkflowClientOutcome } from "./runTypes.js";
 
 export {
   prepareCodingSession,
   macCodingSessionDependencies,
   codingSessionConfig,
+  requestCodingSession,
 };
 export type {
   WorkflowStepId,
@@ -28,4 +31,5 @@ export type {
   CodingSessionConfig,
   CodingSessionDependencies,
   GitStatusSummary,
+  WorkflowClientOutcome,
 };

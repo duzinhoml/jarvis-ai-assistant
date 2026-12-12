@@ -118,6 +118,90 @@ test("remote mode stays disabled by default and forwarded headers cannot authori
   assert.equal(h.calls(), 0);
 });
 
+test("run-specific GET retains the requested result after a newer run starts", async () => {
+  const h = harness();
+  const first = h.post("/api/run").body.run;
+  assert.equal(h.request("GET", `/api/run/${first.id}`).body.run.status, "running");
+  h.finish({ status: "completed", steps: [], briefing: "First synthetic result" });
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  const second = h.post("/api/run").body.run;
+  const saved = h.request("GET", `/api/run/${first.id}`);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.run.id, first.id);
+  assert.equal(saved.body.run.status, "completed");
+  assert.equal(saved.body.run.result.briefing, "First synthetic result");
+  assert.equal(h.request("GET", "/api/run").body.run.id, second.id);
+  assert.equal(h.calls(), 2);
+  h.finish({ status: "completed", steps: [] });
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+});
+
+test("admission headers are validated and replay returns the same run without executing twice", async () => {
+  const h = harness();
+  const state = h.manager.getAdmissionState();
+  const id = "12345678-1234-4234-8234-123456789abc";
+  const headers = { host, origin, "x-jarvis-request": "workflow", "x-jarvis-run-id": id,
+    "x-jarvis-service-id": state.serviceId, "x-jarvis-sequence": String(state.sequence) };
+  for (const invalid of [
+    { ...headers, "x-jarvis-run-id": "invalid" },
+    { ...headers, "x-jarvis-sequence": "-1" },
+    { ...headers, "x-jarvis-sequence": "1.5" },
+    { host, origin, "x-jarvis-request": "workflow", "x-jarvis-run-id": id },
+  ]) assert.equal(h.request("POST", "/api/run", invalid).status, 400);
+  const first = h.request("POST", "/api/run", headers);
+  assert.equal(first.status, 202);
+  assert.equal(first.body.run.id, id);
+  assert.equal(h.request("POST", "/api/run", headers).body.run.id, id);
+  assert.equal(h.calls(), 1);
+  h.finish({ status: "completed", steps: [], briefing: "Owned outcome" });
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.equal(h.request("POST", "/api/run", headers).body.run.status, "completed");
+  assert.equal(h.calls(), 1);
+});
+
+test("cancelling a pending admission prevents a delayed start from executing", () => {
+  const h = harness();
+  const state = h.manager.getAdmissionState();
+  const id = "12345678-1234-4234-8234-123456789abc";
+  const headers = { host, origin, "x-jarvis-request": "workflow", "x-jarvis-run-id": id,
+    "x-jarvis-service-id": state.serviceId, "x-jarvis-sequence": String(state.sequence) };
+  assert.equal(h.request("POST", `/api/run/${id}/cancel`, headers).status, 202);
+  assert.equal(h.request("POST", "/api/run", headers).body.run.status, "cancelled");
+  assert.equal(h.calls(), 0);
+  const wrongPath = "/api/run/00000000-0000-0000-0000-000000000000/cancel";
+  assert.equal(h.request("POST", wrongPath, headers).status, 400);
+});
+
+test("restarted services reject stale admission, lookup, and cancellation without executing work", () => {
+  const old = harness();
+  const current = harness();
+  const state = old.manager.getAdmissionState();
+  const id = "12345678-1234-4234-8234-123456789abc";
+  const headers = { host, origin, "x-jarvis-request": "workflow", "x-jarvis-run-id": id,
+    "x-jarvis-service-id": state.serviceId, "x-jarvis-sequence": String(state.sequence) };
+  assert.equal(current.request("POST", "/api/run", headers).status, 412);
+  assert.equal(current.request("GET", `/api/run/${id}`, headers).status, 412);
+  assert.equal(current.request("POST", `/api/run/${id}/cancel`, headers).status, 412);
+  assert.equal(current.calls(), 0);
+});
+
+test("run-specific GET rejects unknown IDs and remains behind host and shutdown checks", () => {
+  let closing = false;
+  const remoteOrigin = "https://jarvis.example.ts.net";
+  const h = harness(origin, () => closing, remoteOrigin);
+  const path = "/api/run/00000000-0000-0000-0000-000000000000";
+  for (const allowedHost of [host, "jarvis.example.ts.net"]) {
+    const missing = h.request("GET", path, { host: allowedHost });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error, "The requested workflow run is unavailable.");
+  }
+  assert.equal(h.request("GET", path, { host: "untrusted.example" }).status, 403);
+  assert.equal(h.request("GET", "/api/run/not-an-id").status, 404);
+  closing = true;
+  assert.equal(h.request("GET", path).status, 503);
+  assert.equal(h.calls(), 0);
+});
+
 test("remote configuration preserves local actions and rejects forwarded-host substitution", () => {
   const remoteOrigin = "https://jarvis.example.ts.net";
   const h = harness(origin, () => false, remoteOrigin);
@@ -209,14 +293,17 @@ test("API rejects unexpected hosts and untrusted POST requests before execution"
 
 test("API starts one run, reports busy, and exposes its completed result", async () => {
   const h = harness();
-  assert.deepEqual(h.request("GET", "/api/run"), { status: 200, body: { run: null } });
+  const initial = h.request("GET", "/api/run");
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.run, null);
+  assert.deepEqual(initial.body.admission, h.manager.getAdmissionState());
   assert.equal(h.calls(), 0);
   const started = h.post("/api/run");
   assert.equal(started.status, 202);
   assert.equal(started.body.run.status, "running");
   assert.equal(h.post("/api/run").status, 409);
   assert.equal(h.calls(), 1);
-  assert.deepEqual(h.request("GET", "/api/run").body, started.body);
+  assert.deepEqual(h.request("GET", "/api/run").body.run, started.body.run);
   h.finish({ status: "completed", steps: [], briefing: "Synthetic checkpoint briefing." });
   for (let i = 0; i < 10; i++) await Promise.resolve();
   const completed = h.request("GET", "/api/run").body.run;

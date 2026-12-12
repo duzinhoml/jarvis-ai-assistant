@@ -61,7 +61,7 @@ export const renderWorkflowPage = (): string => {
         <h2 id="briefing-heading">Checkpoint briefing</h2>
         <pre id="workflow-briefing"></pre>
       </section>
-      <p class="note">Only the latest run is retained. Restarting the server clears its run status.</p>
+      <p class="note">This page shows the latest run. The service retains up to 20 runs in memory. Restarting the server clears them.</p>
     </main>
   </body>
 </html>`;

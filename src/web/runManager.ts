@@ -1,9 +1,31 @@
 import { randomUUID } from "node:crypto";
 import type { WorkflowRun, WorkflowExecutor } from "./types.js";
+import type { WorkflowAdmission } from "../workflows/runTypes.js";
+
+const MAX_RETAINED_RUNS: number = 20;
 
 export const createWorkflowRunManager = (execute: WorkflowExecutor) => {
+  const runs = new Map<string, WorkflowRun>();
+  const serviceId = randomUUID();
+  let sequence = 0;
   let currentRun: WorkflowRun | undefined = undefined;
   let activeController: AbortController | undefined = undefined;
+
+  const getAdmissionState = () => ({ serviceId, sequence });
+
+  const retainRun = (run: WorkflowRun) => {
+    runs.set(run.id, run);
+    for (const [id, stored] of runs) {
+      if (runs.size <= MAX_RETAINED_RUNS) break;
+      if (stored.status !== "running") runs.delete(id);
+    }
+  };
+
+  const getRun = (id: string): WorkflowRun | undefined => {
+    const storedRun = runs.get(id);
+
+    return storedRun ? structuredClone(storedRun) : undefined;
+  };
 
   const getCurrentRun = (): WorkflowRun | undefined => {
     return currentRun === undefined ? undefined : structuredClone(currentRun);
@@ -41,14 +63,28 @@ export const createWorkflowRunManager = (execute: WorkflowExecutor) => {
     }
   };
 
-  const startRun = (): WorkflowRun | undefined => {
+  const startRun = (admission?: WorkflowAdmission): WorkflowRun | undefined => {
+    if (admission) {
+      if (admission.serviceId !== serviceId) return undefined;
+
+      const existing = runs.get(admission.id);
+      if (existing) return structuredClone(existing);
+      if (admission.sequence !== sequence) return undefined;
+    }
     if (activeController !== undefined) return undefined;
+
+    sequence++;
 
     const controller = new AbortController();
     activeController = controller;
 
-    const run: WorkflowRun = { id: randomUUID(), status: "running" };
+    const run: WorkflowRun = {
+      id: admission?.id ?? randomUUID(),
+      status: "running",
+    };
     currentRun = run;
+
+    retainRun(run);
 
     const snapshot = structuredClone(run);
     void executeRun(run, controller);
@@ -69,5 +105,36 @@ export const createWorkflowRunManager = (execute: WorkflowExecutor) => {
     return true;
   };
 
-  return { getCurrentRun, startRun, cancelRun };
+  const cancelAdmission = (admission: WorkflowAdmission): boolean => {
+    if (admission.serviceId !== serviceId) return false;
+
+    const existing = runs.get(admission.id);
+    if (existing)
+      return existing.status !== "running" || cancelRun(admission.id);
+
+    if (admission.sequence < sequence) return true;
+    if (admission.sequence !== sequence) return false;
+
+    sequence++;
+    const cancelled: WorkflowRun = {
+      id: admission.id,
+      status: "cancelled",
+      message: "The workflow request was cancelled before execution.",
+      result: { status: "cancelled", steps: [] },
+    };
+
+    retainRun(cancelled);
+    if (!activeController) currentRun = cancelled;
+
+    return true;
+  };
+
+  return {
+    getRun,
+    getCurrentRun,
+    startRun,
+    cancelRun,
+    getAdmissionState,
+    cancelAdmission,
+  };
 };
