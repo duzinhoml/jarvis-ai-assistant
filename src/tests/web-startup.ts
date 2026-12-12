@@ -4,15 +4,23 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { transformSync } from "esbuild";
 
-function harness(active = false, remoteOrigin?: string) {
+function harness(active = false, remoteOrigin?: string, ipc: {
+  enabled?: boolean; sendError?: Error; deferListen?: boolean;
+} = {}) {
   const signals = new Map<string, () => void>();
   const events = new Map<string, () => void>();
   const timers = new Map<number, () => void>();
   const logs: string[] = [];
   const errors: string[] = [];
   const cancelled: string[] = [];
+  const notifications: unknown[] = [];
+  let onListening!: () => void;
   const calls = { close: 0, forceClose: 0, execute: 0 };
   const processMock = { argv: ["node", "synthetic-main.ts", ...(remoteOrigin === undefined ? [] : [remoteOrigin])],
+    connected: ipc.enabled === true,
+    send: ipc.enabled ? (message: unknown, callback: (error: Error | null) => void) => {
+      notifications.push(structuredClone(message)); callback(ipc.sendError ?? null);
+    } : undefined,
     exitCode: 0, on: (event: string, callback: () => void) => signals.set(event, callback) };
   let onClosed!: () => void;
   let execute!: (signal: AbortSignal) => unknown;
@@ -25,7 +33,8 @@ function harness(active = false, remoteOrigin?: string) {
       assert.equal(port, 3210);
       assert.equal(hostname, "127.0.0.1");
       assert.ok(events.has("error"));
-      callback();
+      onListening = callback;
+      if (!ipc.deferListen) callback();
     },
     close(callback: () => void) { calls.close++; onClosed = callback; },
     closeAllConnections() { calls.forceClose++; },
@@ -59,7 +68,8 @@ function harness(active = false, remoteOrigin?: string) {
     setTimeout(callback: () => void, delay: number) { assert.equal(delay, 2000); timers.set(1, callback); return 1; },
     clearTimeout: (id: number) => timers.delete(id),
   });
-  return { signals, events, timers, logs, errors, cancelled, calls, processMock,
+  return { signals, events, timers, logs, errors, cancelled, calls, processMock, notifications,
+    listenReady: () => onListening(),
     closeComplete: () => onClosed(), execute: (signal: AbortSignal) => execute(signal),
     isShuttingDown: () => isShuttingDown() };
 }
@@ -112,4 +122,22 @@ test("server errors report a safe diagnostic and unsuccessful exit code", () => 
   assert.equal(h.errors.length, 1);
   assert.match(h.errors[0]!, /port 3210/);
   assert.equal(h.calls.execute, 0);
+});
+
+test("workflow child sends readiness only after its own server has started listening", () => {
+  const h = harness(false, undefined, { enabled: true, deferListen: true });
+  assert.deepEqual(h.notifications, []);
+  h.listenReady();
+  assert.deepEqual(h.notifications, [{ type: "workflow-ready" }]);
+  assert.equal(h.isShuttingDown(), false);
+});
+
+test("workflow readiness notification failure triggers service cleanup", () => {
+  const h = harness(true, undefined, { enabled: true, sendError: new Error("Synthetic closed channel") });
+  assert.equal(h.processMock.exitCode, 1);
+  assert.equal(h.isShuttingDown(), true);
+  assert.deepEqual(h.cancelled, ["synthetic-run"]);
+  assert.ok(h.errors.some(message => message.includes("Could not notify the launcher")));
+  h.closeComplete();
+  assert.equal(h.timers.size, 0);
 });

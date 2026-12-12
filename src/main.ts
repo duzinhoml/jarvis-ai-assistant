@@ -7,6 +7,19 @@ loadEnvFile(".env");
 const main = async (): Promise<void> => {
   console.log("Initializing J.A.R.V.I.S...");
   await startVoiceController();
+
+  if (process.send && process.connected) {
+    process.send({ type: "voice-initialized" }, (error) => {
+      if (error) {
+        console.error(
+          "[voice] Could not notify the launcher that initialization completed.",
+        );
+
+        process.exitCode = 1;
+        process.kill(process.pid, "SIGTERM");
+      }
+    });
+  }
 };
 
 main().catch(async (error: unknown) => {

@@ -57,4 +57,17 @@ process.on("SIGTERM", shutdown);
 
 server.listen(port, "127.0.0.1", () => {
   console.log(`JARVIS workflow server is listening at ${origin}`);
+
+  if (process.send && process.connected) {
+    process.send({ type: "workflow-ready" }, (error) => {
+      if (error) {
+        console.error(
+          "[workflow-server] Could not notify the launcher that startup completed.",
+        );
+
+        process.exitCode = 1;
+        shutdown();
+      }
+    });
+  }
 });

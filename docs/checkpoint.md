@@ -2,16 +2,16 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 31: Give voice and browser one workflow owner, with run-specific results and cancellation.
+Mark II, Milestone 32: Start voice and the shared workflow service with one command and coordinate their lifecycle.
 
 ## Last completed step
 
-Shared-service live checks and deterministic coordination tests passed. Voice no longer executes Prepare independently.
+Completed coordinated startup and shutdown. All 494 tests and static checks passed, along with Mac/iPhone access, restart, and repeated shutdown checks.
 
 ## Next small step
 
-Review and commit Milestone 31, including shared ownership, lost-acknowledgment recovery, request fencing, and regression tests.
+Review and commit Milestone 32, then choose the next milestone. Launcher commands and validation details are in the README.
 
 ## Known blockers
 
-No known execution blocker. History is in memory; service outages or restarts can still leave outcomes unconfirmed.
+One shutdown needed a force-stop; the cause is unconfirmed. Three speaking retests passed. Keep diagnostics and investigate if it recurs.

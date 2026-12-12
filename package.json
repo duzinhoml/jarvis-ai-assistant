@@ -4,7 +4,8 @@
   "main": "src/main.ts",
   "type": "module",
   "scripts": {
-    "test": "tsx --test src/tests/*.ts"
+    "test": "tsx --test src/tests/*.ts",
+    "start": "node --import tsx src/launcher.ts"
   },
   "keywords": [],
   "author": "",

@@ -263,7 +263,9 @@ export const startVoiceController = async (): Promise<void> => {
 
     const onAbort = (): void => {
       void ensureStopped().catch(() => {
-        console.error("Failed to stop native audio streaming cleanly.");
+        if (!isShuttingDown) {
+          console.error("Failed to stop native audio streaming cleanly.");
+        }
       });
     };
 
@@ -307,7 +309,9 @@ export const startVoiceController = async (): Promise<void> => {
       try {
         await ensureStopped();
       } catch (error) {
-        console.error("Failed to stop native audio streaming cleanly.");
+        if (!isShuttingDown) {
+          console.error("Failed to stop native audio streaming cleanly.");
+        }
       }
 
       pendingNativePlayback

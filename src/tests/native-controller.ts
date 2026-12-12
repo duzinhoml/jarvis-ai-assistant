@@ -5,6 +5,32 @@ import type { NativePlaybackCommand } from "../audio/microphone.js";
 
 async function* pcm(bytes = Buffer.alloc(6000)) { yield bytes; }
 
+test("shutdown during active native streaming does not report a normal stop as a failure", async () => {
+  const harness = await voiceHarness({
+    sendNative: async command => {
+      if (command.type === "streamStart") harness.emitNative({ type: "streamReady", id: command.id, maxChunkBytes: 4096 });
+      if (command.type === "streamChunk") harness.emitNative({ type: "streamChunkAccepted", id: command.id });
+      // Shutdown may close the native process before a STOP acknowledgment arrives.
+    },
+    conversation: async call => {
+      call.onSpeaking?.();
+      await harness.nativePlayback()!.stream!(pcm(), call.signal, call.onPlaybackRequested);
+      return null;
+    },
+  });
+  try {
+    await harness.startCommand("explain computers");
+    await flushVoiceTasks();
+    assert.equal(harness.conversations.length, 1);
+    assert.ok(harness.nativeTimers.size > 0, "playback should still be active");
+    await harness.shutdown();
+    await flushVoiceTasks();
+    assert.equal(harness.nativeChildKilled(), true);
+    assert.equal(harness.nativeTimers.size, 0);
+    assert.equal(harness.errors.some(args => args.includes("Failed to stop native audio streaming cleanly.")), false);
+  } finally { await harness.shutdown(); }
+});
+
 test("native WAV completion is registered before a fast playback response", async () => {
   const harness = await voiceHarness({ sendNative: async command => {
     assert.equal(command.type, "play");

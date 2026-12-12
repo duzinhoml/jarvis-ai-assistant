@@ -133,12 +133,19 @@ Customize the assistant personality in `src/conversation/prompt.ts`, the study p
 
 **6. Run JARVIS**
 
-From the project root, compile and start the application:
+From the project root, start the workflow service and voice together:
 
 ```bash
-npx tsc
-npx tsx src/main.ts
+npm start
 ```
+
+For private iPhone access through your existing Tailscale Serve setup, pass the exact HTTPS origin without a trailing slash:
+
+```bash
+npm start -- https://YOUR-MAC.YOUR-NETWORK.ts.net
+```
+
+Tailscale Serve is managed separately. For standalone voice only, `npx tsx src/main.ts` remains available; voice Prepare requires a running workflow service. Type checking is a separate check: `npx tsc --noEmit`.
 
 Native audio is selected by default. Wait for **“Voice processing enabled…”** before speaking; “Initializing J.A.R.V.I.S...” only indicates that startup has begun.
 
@@ -218,7 +225,7 @@ Retrieval explicitly normalizes `rovers` to `rover` and `boats` to `boat` to han
 
 Apple Music controls require an explicit target, such as “Jarvis, pause Apple Music.” They do not control the YouTube study playlist or other players.
 
-To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **476 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
+To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **494 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
 
 ```bash
 swift native/audio/main.swift --test-streaming-buffer
@@ -249,9 +256,17 @@ Git errors, malformed/truncated output, and unsupported records such as merge co
 Validation: **430 automated tests**, TypeScript, JavaScript syntax, and whitespace checks. Git tests use synthetic status output and substituted process execution rather than reading the user's working tree or running Git against it. User-run checks passed four-step results and branch/count comparison in the browser, private iPhone display, the spoken combined briefing and return to readiness, and interruption by a replacement time command without resuming the old briefing. Git process failure, invalid/conflicted output, and cancellation races were tested synthetically. Git status is a snapshot; it is refreshed on the next explicit Prepare request rather than continuously monitored.
 
 
+### Coordinated Startup and Shutdown (Milestone 32)
+
+`npm start` launches the workflow service first and starts voice only after that child reports it is listening. The optional private HTTPS origin is forwarded to the workflow service. Child working directories are anchored to the project root. Voice initialization is reported separately from native microphone readiness; wait for “Voice processing enabled…” before speaking.
+
+Ctrl+C or SIGTERM requests shutdown of both owned macOS process groups. Startup failure or an unexpected service exit also stops the other owned service. Workflow readiness has a 10-second deadline and voice initialization a 30-second deadline. Shutdown allows eight seconds before forcing owned groups to stop, followed by a final two-second cleanup bound. Forced shutdown records a failing exit status; “JARVIS stopped” confirms cleanup, not necessarily a graceful exit. The launcher does not adopt an existing service, stop a foreign server occupying port 3210, or manage Tailscale Serve.
+
+Validation: **494 automated tests**, TypeScript, browser JavaScript syntax, and whitespace checks passed. Simulated launcher and entry-point tests cover readiness ordering, origin forwarding, startup failures/deadlines, unexpected exits, owned-group cleanup, and failure bounds. Native-controller coverage verifies expected streaming shutdown does not emit ordinary stop-failure warnings. User-run checks passed local and private iPhone briefing access, occupied-port isolation, shutdown during processing and speech, restart, and three repeated speaking shutdowns. One earlier speaking shutdown reached the force-stop deadline; its cause remains unconfirmed, and the subsequent three retests were clean. Service-close diagnostics and the bounded force-stop safeguard remain in place.
+
 ### Shared Workflow Ownership (Milestone 31)
 
-The web server is the single owner of coding-session execution for voice, local browser, and private iPhone requests. Start `npx tsx src/web/main.ts` for local-only use, or include the exact private HTTPS origin as described below. In another terminal, start voice with `npx tsx src/main.ts`. The web server must be running for voice Prepare; an unavailable service produces a clear response and never triggers independent execution. Ordinary voice commands continue working without it. Neither entry point automatically starts the other.
+The web server is the single owner of coding-session execution for voice, local browser, and private iPhone requests. Start `npx tsx src/web/main.ts` for local-only use, or include the exact private HTTPS origin as described below. In another terminal, start voice with `npx tsx src/main.ts`. The web server must be running for voice Prepare; an unavailable service produces a clear response and never triggers independent execution. Ordinary voice commands continue working without it. Neither standalone entry point automatically starts the other; `npm start` now coordinates both as described below.
 
 The voice client always talks to `http://127.0.0.1:3210`, regardless of the phone URL. It checks availability and refuses an already-running workflow. The status response includes a non-secret service-instance ID and admission sequence. Voice generates its own run UUID before sending POST and includes all three identifiers in validated admission headers. The server's single active slot resolves races between preflight and admission. Browser requests remain compatible without these optional headers.
 
@@ -310,7 +325,7 @@ With Tailscale connected on the iPhone, open that HTTPS address in Safari. `127.
 
 Without the optional origin argument, the web server remains local-only. With it, the server accepts its fixed local origin plus that one canonical HTTPS `.ts.net` origin on the default port; POST Origin must match the configured Host entry. Forwarded headers do not expand the allowlist. The server still listens only on `127.0.0.1`, and local browser access continues to work.
 
-Authentication and device access restrictions are provided by Tailscale and the saved network policy. Host/Origin checks and the static workflow header protect browser requests; they are not application login credentials. This assumes trusted local software on the Mac and no public proxy/Funnel. There is no separate application login, phone voice mode, automatic Mac wake, or automatic JARVIS startup. Milestone 31 routes voice and browser workflows through one shared service. For voice use, continue running `npx tsx src/main.ts` in a separate terminal; Prepare requires the web server, while ordinary voice commands remain independent.
+Authentication and device access restrictions are provided by Tailscale and the saved network policy. Host/Origin checks and the static workflow header protect browser requests; they are not application login credentials. This assumes trusted local software on the Mac and no public proxy/Funnel. There is no separate application login, phone voice mode, automatic Mac wake, or automatic JARVIS startup. Milestone 31 routes voice and browser workflows through one shared service. For combined voice and private browser use, run `npm start -- https://YOUR-MAC.YOUR-NETWORK.ts.net`. The standalone voice command remains available; Prepare requires the web server, while ordinary voice commands remain independent.
 
 User-run checks passed preparation from the iPhone over Wi-Fi and cellular, disconnected-Tailscale denial and reconnection, and JARVIS-server-unavailable reporting/recovery. Tailscale policy tests passed for the intended HTTPS allowance and backend-port denial. Rejection of a third authenticated device was not live-tested. At Milestone 29 completion, the automated suite contained **414 tests**, with remote-origin validation, exact Host/Origin pairing, local compatibility, remote cancellation/shutdown, and optional startup configuration covered using synthetic addresses. No real account or device configuration is read by those tests.
 
