@@ -10,11 +10,12 @@ const port: number = 3210;
 const origin: string = `http://127.0.0.1:${port}`;
 const remoteOrigin = process.argv[2];
 
-const manager = createWorkflowRunManager((signal) => {
+const manager = createWorkflowRunManager((signal, request) => {
   return prepareCodingSession(
     codingSessionConfig,
     macCodingSessionDependencies,
     signal,
+    request,
   );
 });
 

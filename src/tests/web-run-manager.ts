@@ -8,6 +8,43 @@ async function flush() {
   for (let index = 0; index < 10; index++) await Promise.resolve();
 }
 
+test("session goals are isolated from caller, executor, and returned snapshot mutations", async () => {
+  const pending = deferred<WorkflowResult>();
+  const manager = createWorkflowRunManager(async (_signal, request) => {
+    assert.equal(request?.goal, "Practice React");
+    request!.goal = "Executor mutation";
+    return pending.promise;
+  });
+  const input = { goal: "Practice React" };
+  const run = manager.startRun(undefined, input)!;
+  input.goal = "Caller mutation";
+  run.request!.goal = "Snapshot mutation";
+  assert.equal(manager.getRun(run.id)?.request?.goal, "Practice React");
+  pending.resolve({ status: "completed", steps: [], briefing: "Prepared." });
+  await flush();
+  assert.equal(manager.getRun(run.id)?.request?.goal, "Practice React");
+});
+
+test("admission replay preserves its original goal and later goal-free runs stay empty", async () => {
+  let calls = 0;
+  const manager = createWorkflowRunManager(async () => {
+    calls++;
+    return { status: "completed", steps: [], briefing: "Prepared." };
+  });
+  const admission = { ...manager.getAdmissionState(), id: "12345678-1234-4234-8234-123456789abc" };
+  const first = manager.startRun(admission, { goal: "Practice React" })!;
+  await flush();
+  const replay = manager.startRun(admission, { goal: "Replacement goal" })!;
+  assert.equal(replay.id, first.id);
+  assert.equal(replay.request?.goal, "Practice React");
+  assert.equal(calls, 1);
+  const next = manager.startRun()!;
+  assert.equal("request" in next, false);
+  await flush();
+  assert.equal(calls, 2);
+  assert.equal(manager.getRun(first.id)?.request?.goal, "Practice React");
+});
+
 test("run manager permits one execution and retains a cloned final result", async () => {
   const pending = deferred<WorkflowResult>();
   let calls = 0;

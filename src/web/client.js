@@ -3,6 +3,7 @@ const cancelButton = document.getElementById("cancel-workflow");
 const statusText = document.getElementById("workflow-status");
 const stepsList = document.getElementById("workflow-steps");
 const briefingText = document.getElementById("workflow-briefing");
+const sessionGoalInput = document.getElementById("session-goal");
 
 let currentRun = null;
 let pollTimer = null;
@@ -156,6 +157,14 @@ const refreshRun = async () => {
 
 startButton.addEventListener("click", async () => {
   if (startButton.disabled) return;
+
+  const goal = sessionGoalInput.value.trim();
+  if (goal.length > 300) {
+    statusText.textContent =
+      "Keep your session goal to 300 characters or fewer.";
+    return;
+  }
+
   const version = ++requestVersion;
   stopPolling();
   cancellationRequestedId = null;
@@ -169,7 +178,11 @@ startButton.addEventListener("click", async () => {
   try {
     const { response, data } = await fetchJson("/api/run", {
       method: "POST",
-      headers: { "x-jarvis-request": "workflow" },
+      headers: {
+        "x-jarvis-request": "workflow",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(goal.length ? { goal } : {}),
     });
 
     if (version !== requestVersion) return;

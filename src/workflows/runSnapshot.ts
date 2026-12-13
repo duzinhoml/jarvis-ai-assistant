@@ -1,4 +1,5 @@
 import type { WorkflowRun } from "./runTypes.js";
+import { parseCodingSessionRequest } from "./sessionRequest.js";
 
 export const parseWorkflowRun = (input: unknown): WorkflowRun | undefined => {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
@@ -28,6 +29,11 @@ export const parseWorkflowRun = (input: unknown): WorkflowRun | undefined => {
 
   if (record.message !== undefined && typeof record.message !== "string") {
     return undefined;
+  }
+
+  if (record.request !== undefined) {
+    const parsedRequest = parseCodingSessionRequest(record.request);
+    if (parsedRequest === null) return undefined;
   }
 
   if (record.result !== undefined) {

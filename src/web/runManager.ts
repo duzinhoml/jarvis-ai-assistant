@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { WorkflowRun, WorkflowExecutor } from "./types.js";
-import type { WorkflowAdmission } from "../workflows/runTypes.js";
+import type {
+  WorkflowAdmission,
+  CodingSessionRequest,
+} from "../workflows/runTypes.js";
 
 const MAX_RETAINED_RUNS: number = 20;
 
@@ -36,7 +39,10 @@ export const createWorkflowRunManager = (execute: WorkflowExecutor) => {
     controller: AbortController,
   ): Promise<void> => {
     try {
-      const result = await execute(controller.signal);
+      const result = await execute(
+        controller.signal,
+        structuredClone(run.request),
+      );
 
       if (currentRun !== run || activeController !== controller) return;
       if (controller.signal.aborted || result.status === "cancelled") {
@@ -63,7 +69,10 @@ export const createWorkflowRunManager = (execute: WorkflowExecutor) => {
     }
   };
 
-  const startRun = (admission?: WorkflowAdmission): WorkflowRun | undefined => {
+  const startRun = (
+    admission?: WorkflowAdmission,
+    request?: CodingSessionRequest,
+  ): WorkflowRun | undefined => {
     if (admission) {
       if (admission.serviceId !== serviceId) return undefined;
 
@@ -82,6 +91,11 @@ export const createWorkflowRunManager = (execute: WorkflowExecutor) => {
       id: admission?.id ?? randomUUID(),
       status: "running",
     };
+
+    if (request !== undefined) {
+      run.request = structuredClone(request);
+    }
+
     currentRun = run;
 
     retainRun(run);

@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import { parseCodingSessionBody } from "../workflows/sessionRequest.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -27,8 +29,9 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false, remote
     define: { "import.meta.url": JSON.stringify(new URL("../web/server.ts", import.meta.url).href) },
   }).code;
   runInNewContext(compiled, {
-    module: moduleObject, exports: moduleObject.exports, URL,
+    module: moduleObject, exports: moduleObject.exports, URL, Buffer,
     require(name: string) {
+      if (name === "../workflows/sessionRequest.js") return { parseCodingSessionBody };
       if (name === "./page.js") return { renderWorkflowPage };
       if (name === "node:fs") return {
         readFileSync(file: URL, encoding: string) {
@@ -46,7 +49,7 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false, remote
   };
   createWorkflowServer(manager, configuredOrigin, isShuttingDown, remoteOrigin);
 
-  function request(method: string, url: string, headers: IncomingHttpHeaders = { host }) {
+  async function request(method: string, url: string, headers: IncomingHttpHeaders = { host }) {
     const response = {
       statusCode: 0,
       headers: {} as Record<string, string>,
@@ -55,8 +58,11 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false, remote
       setHeader(name: string, value: string) { this.headers[name.toLowerCase()] = value; },
       end(body: string) { this.ends++; this.body = body; },
     };
-    listener({ method, url, headers } as Parameters<RequestListener>[0],
+    const incoming = Object.assign(new EventEmitter(), { method, url: url, headers });
+    const pending = listener(incoming as unknown as Parameters<RequestListener>[0],
       response as unknown as Parameters<RequestListener>[1]);
+    incoming.emit("end");
+    await pending;
     assert.equal(response.ends, 1, "Every request must send exactly one response");
     const isHtml = response.headers["content-type"] === "text/html; charset=utf-8";
     const isScript = response.headers["content-type"] === "text/javascript; charset=utf-8";
@@ -74,7 +80,7 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false, remote
     finish: (result: WorkflowResult) => finish(result) };
 }
 
-test("remote origin configuration requires a canonical HTTPS Tailscale address", () => {
+test("remote origin configuration requires a canonical HTTPS Tailscale address", async () => {
   for (const value of ["http://jarvis.example.ts.net", "https://example.com",
     "https://jarvis.example.ts.net.attacker.example", "https://jarvis.example.ts.net:8443",
     "https://jarvis.example.ts.net/", "https://jarvis.example.ts.net/path",
@@ -85,52 +91,52 @@ test("remote origin configuration requires a canonical HTTPS Tailscale address",
   assert.doesNotThrow(() => harness(origin, () => false, "https://jarvis.example.ts.net"));
 });
 
-test("remote requests require the exact configured host and its matching origin", () => {
+test("remote requests require the exact configured host and its matching origin", async () => {
   const remoteOrigin = "https://jarvis.example.ts.net";
   const remoteHost = "jarvis.example.ts.net";
   const h = harness(origin, () => false, remoteOrigin);
-  assert.equal(h.request("GET", "/", { host: remoteHost }).status, 200);
-  assert.equal(h.request("GET", "/api/run", { host }).status, 200);
+  assert.equal((await h.request("GET", "/", { host: remoteHost })).status, 200);
+  assert.equal((await h.request("GET", "/api/run", { host })).status, 200);
   for (const headers of [
     { host: remoteHost, origin },
     { host, origin: remoteOrigin },
     { host: "other.example.ts.net", origin: remoteOrigin },
     { host: remoteHost },
     { host: remoteHost, origin: "null" },
-  ]) assert.equal(h.request("POST", "/api/run", {
+  ]) assert.equal((await h.request("POST", "/api/run", {
     ...headers, "x-jarvis-request": "workflow",
-  }).status, 403);
-  assert.equal(h.request("POST", "/api/run", { host: remoteHost, origin: remoteOrigin }).status, 403);
+  })).status, 403);
+  assert.equal((await h.request("POST", "/api/run", { host: remoteHost, origin: remoteOrigin })).status, 403);
   assert.equal(h.calls(), 0);
-  assert.equal(h.request("POST", "/api/run", {
+  assert.equal((await h.request("POST", "/api/run", {
     host: remoteHost, origin: remoteOrigin, "x-jarvis-request": "workflow",
-  }).status, 202);
+  })).status, 202);
   assert.equal(h.calls(), 1);
 });
 
-test("remote mode stays disabled by default and forwarded headers cannot authorize requests", () => {
+test("remote mode stays disabled by default and forwarded headers cannot authorize requests", async () => {
   const h = harness();
-  assert.equal(h.request("GET", "/", { host: "jarvis.example.ts.net" }).status, 403);
-  assert.equal(h.request("POST", "/api/run", {
+  assert.equal((await h.request("GET", "/", { host: "jarvis.example.ts.net" })).status, 403);
+  assert.equal((await h.request("POST", "/api/run", {
     host: "untrusted.example", origin, "x-jarvis-request": "workflow",
     "x-forwarded-host": host, "x-forwarded-proto": "http",
-  }).status, 403);
+  })).status, 403);
   assert.equal(h.calls(), 0);
 });
 
 test("run-specific GET retains the requested result after a newer run starts", async () => {
   const h = harness();
-  const first = h.post("/api/run").body.run;
-  assert.equal(h.request("GET", `/api/run/${first.id}`).body.run.status, "running");
+  const first = (await h.post("/api/run")).body.run;
+  assert.equal((await h.request("GET", `/api/run/${first.id}`)).body.run.status, "running");
   h.finish({ status: "completed", steps: [], briefing: "First synthetic result" });
   for (let i = 0; i < 10; i++) await Promise.resolve();
-  const second = h.post("/api/run").body.run;
-  const saved = h.request("GET", `/api/run/${first.id}`);
+  const second = (await h.post("/api/run")).body.run;
+  const saved = (await h.request("GET", `/api/run/${first.id}`));
   assert.equal(saved.status, 200);
   assert.equal(saved.body.run.id, first.id);
   assert.equal(saved.body.run.status, "completed");
   assert.equal(saved.body.run.result.briefing, "First synthetic result");
-  assert.equal(h.request("GET", "/api/run").body.run.id, second.id);
+  assert.equal((await h.request("GET", "/api/run")).body.run.id, second.id);
   assert.equal(h.calls(), 2);
   h.finish({ status: "completed", steps: [] });
   for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -147,70 +153,70 @@ test("admission headers are validated and replay returns the same run without ex
     { ...headers, "x-jarvis-sequence": "-1" },
     { ...headers, "x-jarvis-sequence": "1.5" },
     { host, origin, "x-jarvis-request": "workflow", "x-jarvis-run-id": id },
-  ]) assert.equal(h.request("POST", "/api/run", invalid).status, 400);
-  const first = h.request("POST", "/api/run", headers);
+  ]) assert.equal((await h.request("POST", "/api/run", invalid)).status, 400);
+  const first = (await h.request("POST", "/api/run", headers));
   assert.equal(first.status, 202);
   assert.equal(first.body.run.id, id);
-  assert.equal(h.request("POST", "/api/run", headers).body.run.id, id);
+  assert.equal((await h.request("POST", "/api/run", headers)).body.run.id, id);
   assert.equal(h.calls(), 1);
   h.finish({ status: "completed", steps: [], briefing: "Owned outcome" });
   for (let i = 0; i < 10; i++) await Promise.resolve();
-  assert.equal(h.request("POST", "/api/run", headers).body.run.status, "completed");
+  assert.equal((await h.request("POST", "/api/run", headers)).body.run.status, "completed");
   assert.equal(h.calls(), 1);
 });
 
-test("cancelling a pending admission prevents a delayed start from executing", () => {
+test("cancelling a pending admission prevents a delayed start from executing", async () => {
   const h = harness();
   const state = h.manager.getAdmissionState();
   const id = "12345678-1234-4234-8234-123456789abc";
   const headers = { host, origin, "x-jarvis-request": "workflow", "x-jarvis-run-id": id,
     "x-jarvis-service-id": state.serviceId, "x-jarvis-sequence": String(state.sequence) };
-  assert.equal(h.request("POST", `/api/run/${id}/cancel`, headers).status, 202);
-  assert.equal(h.request("POST", "/api/run", headers).body.run.status, "cancelled");
+  assert.equal((await h.request("POST", `/api/run/${id}/cancel`, headers)).status, 202);
+  assert.equal((await h.request("POST", "/api/run", headers)).body.run.status, "cancelled");
   assert.equal(h.calls(), 0);
   const wrongPath = "/api/run/00000000-0000-0000-0000-000000000000/cancel";
-  assert.equal(h.request("POST", wrongPath, headers).status, 400);
+  assert.equal((await h.request("POST", wrongPath, headers)).status, 400);
 });
 
-test("restarted services reject stale admission, lookup, and cancellation without executing work", () => {
+test("restarted services reject stale admission, lookup, and cancellation without executing work", async () => {
   const old = harness();
   const current = harness();
   const state = old.manager.getAdmissionState();
   const id = "12345678-1234-4234-8234-123456789abc";
   const headers = { host, origin, "x-jarvis-request": "workflow", "x-jarvis-run-id": id,
     "x-jarvis-service-id": state.serviceId, "x-jarvis-sequence": String(state.sequence) };
-  assert.equal(current.request("POST", "/api/run", headers).status, 412);
-  assert.equal(current.request("GET", `/api/run/${id}`, headers).status, 412);
-  assert.equal(current.request("POST", `/api/run/${id}/cancel`, headers).status, 412);
+  assert.equal((await current.request("POST", "/api/run", headers)).status, 412);
+  assert.equal((await current.request("GET", `/api/run/${id}`, headers)).status, 412);
+  assert.equal((await current.request("POST", `/api/run/${id}/cancel`, headers)).status, 412);
   assert.equal(current.calls(), 0);
 });
 
-test("run-specific GET rejects unknown IDs and remains behind host and shutdown checks", () => {
+test("run-specific GET rejects unknown IDs and remains behind host and shutdown checks", async () => {
   let closing = false;
   const remoteOrigin = "https://jarvis.example.ts.net";
   const h = harness(origin, () => closing, remoteOrigin);
   const path = "/api/run/00000000-0000-0000-0000-000000000000";
   for (const allowedHost of [host, "jarvis.example.ts.net"]) {
-    const missing = h.request("GET", path, { host: allowedHost });
+    const missing = (await h.request("GET", path, { host: allowedHost }));
     assert.equal(missing.status, 404);
     assert.equal(missing.body.error, "The requested workflow run is unavailable.");
   }
-  assert.equal(h.request("GET", path, { host: "untrusted.example" }).status, 403);
-  assert.equal(h.request("GET", "/api/run/not-an-id").status, 404);
+  assert.equal((await h.request("GET", path, { host: "untrusted.example" })).status, 403);
+  assert.equal((await h.request("GET", "/api/run/not-an-id")).status, 404);
   closing = true;
-  assert.equal(h.request("GET", path).status, 503);
+  assert.equal((await h.request("GET", path)).status, 503);
   assert.equal(h.calls(), 0);
 });
 
-test("remote configuration preserves local actions and rejects forwarded-host substitution", () => {
+test("remote configuration preserves local actions and rejects forwarded-host substitution", async () => {
   const remoteOrigin = "https://jarvis.example.ts.net";
   const h = harness(origin, () => false, remoteOrigin);
-  assert.equal(h.request("POST", "/api/run", {
+  assert.equal((await h.request("POST", "/api/run", {
     host, origin: remoteOrigin, "x-forwarded-host": "jarvis.example.ts.net",
     "x-forwarded-proto": "https", "x-jarvis-request": "workflow",
-  }).status, 403);
+  })).status, 403);
   assert.equal(h.calls(), 0);
-  assert.equal(h.post("/api/run").status, 202);
+  assert.equal((await h.post("/api/run")).status, 202);
   assert.equal(h.calls(), 1);
 });
 
@@ -220,33 +226,33 @@ test("remote cancellation and shutdown retain the same ownership and request pro
   const headers = { host: "jarvis.example.ts.net", origin: remoteOrigin,
     "x-jarvis-request": "workflow" };
   const h = harness(origin, () => closing, remoteOrigin);
-  const started = h.request("POST", "/api/run", headers);
+  const started = (await h.request("POST", "/api/run", headers));
   const cancelPath = `/api/run/${started.body.run.id}/cancel`;
-  assert.equal(h.request("POST", "/api/run", headers).status, 409);
-  assert.equal(h.request("POST", cancelPath, { ...headers, origin }).status, 403);
+  assert.equal((await h.request("POST", "/api/run", headers)).status, 409);
+  assert.equal((await h.request("POST", cancelPath, { ...headers, origin })).status, 403);
   assert.equal(h.signal()?.aborted, false);
-  assert.equal(h.request("POST", cancelPath, headers).status, 202);
+  assert.equal((await h.request("POST", cancelPath, headers)).status, 202);
   assert.equal(h.signal()?.aborted, true);
   h.finish({ status: "completed", steps: [], briefing: "Must not appear" });
   for (let i = 0; i < 10; i++) await Promise.resolve();
-  const final = h.request("GET", "/api/run", headers).body.run;
+  const final = (await h.request("GET", "/api/run", headers)).body.run;
   assert.equal(final.status, "cancelled");
   assert.equal(final.result.briefing, undefined);
   closing = true;
-  assert.equal(h.request("POST", "/api/run", headers).status, 503);
+  assert.equal((await h.request("POST", "/api/run", headers)).status, 503);
   assert.equal(h.calls(), 1);
 });
 
 test("shutdown rejects requests on existing connections without starting another workflow", async () => {
   let closing = false;
   const h = harness(origin, () => closing);
-  const started = h.post("/api/run");
+  const started = (await h.post("/api/run"));
   assert.equal(started.status, 202);
   h.finish({ status: "completed", steps: [] });
   for (let i = 0; i < 10; i++) await Promise.resolve();
   closing = true;
-  for (const reply of [h.post("/api/run"), h.request("GET", "/api/run"),
-    h.post(`/api/run/${started.body.run.id}/cancel`), h.request("GET", "/")]) {
+  for (const reply of [(await h.post("/api/run")), (await h.request("GET", "/api/run")),
+    (await h.post(`/api/run/${started.body.run.id}/cancel`)), (await h.request("GET", "/"))]) {
     assert.equal(reply.status, 503);
     assert.equal(reply.connection, "close");
     assert.equal(reply.body.error, "The workflow server is shutting down.");
@@ -254,7 +260,7 @@ test("shutdown rejects requests on existing connections without starting another
   assert.equal(h.calls(), 1);
 });
 
-test("server configuration requires a canonical HTTP loopback origin with a fixed port", () => {
+test("server configuration requires a canonical HTTP loopback origin with a fixed port", async () => {
   for (const value of [
     "https://127.0.0.1:3210", "http://localhost:3210", "http://0.0.0.0:3210",
     "http://192.168.1.10:3210",
@@ -272,11 +278,11 @@ test("server configuration requires a canonical HTTP loopback origin with a fixe
   assert.doesNotThrow(() => harness("http://127.0.0.1:65535"));
 });
 
-test("API rejects unexpected hosts and untrusted POST requests before execution", () => {
+test("API rejects unexpected hosts and untrusted POST requests before execution", async () => {
   const h = harness();
   for (const headers of [{}, { host: "example.com" }, { host: "localhost:3210" }]) {
-    assert.equal(h.request("GET", "/api/run", headers).status, 403);
-    assert.equal(h.request("POST", "/api/run", headers).status, 403);
+    assert.equal((await h.request("GET", "/api/run", headers)).status, 403);
+    assert.equal((await h.request("POST", "/api/run", headers)).status, 403);
   }
   for (const headers of [
     { host },
@@ -284,8 +290,8 @@ test("API rejects unexpected hosts and untrusted POST requests before execution"
     { host, origin },
     { host, origin, "x-jarvis-request": "wrong" },
   ]) {
-    assert.equal(h.request("POST", "/api/run", headers).status, 403);
-    assert.equal(h.request("POST", "/api/run/00000000-0000-0000-0000-000000000000/cancel", headers).status, 403);
+    assert.equal((await h.request("POST", "/api/run", headers)).status, 403);
+    assert.equal((await h.request("POST", "/api/run/00000000-0000-0000-0000-000000000000/cancel", headers)).status, 403);
   }
   assert.equal(h.calls(), 0);
   assert.equal(h.manager.getCurrentRun(), undefined);
@@ -293,20 +299,20 @@ test("API rejects unexpected hosts and untrusted POST requests before execution"
 
 test("API starts one run, reports busy, and exposes its completed result", async () => {
   const h = harness();
-  const initial = h.request("GET", "/api/run");
+  const initial = (await h.request("GET", "/api/run"));
   assert.equal(initial.status, 200);
   assert.equal(initial.body.run, null);
   assert.deepEqual(initial.body.admission, h.manager.getAdmissionState());
   assert.equal(h.calls(), 0);
-  const started = h.post("/api/run");
+  const started = (await h.post("/api/run"));
   assert.equal(started.status, 202);
   assert.equal(started.body.run.status, "running");
-  assert.equal(h.post("/api/run").status, 409);
+  assert.equal((await h.post("/api/run")).status, 409);
   assert.equal(h.calls(), 1);
-  assert.deepEqual(h.request("GET", "/api/run").body.run, started.body.run);
+  assert.deepEqual((await h.request("GET", "/api/run")).body.run, started.body.run);
   h.finish({ status: "completed", steps: [], briefing: "Synthetic checkpoint briefing." });
   for (let i = 0; i < 10; i++) await Promise.resolve();
-  const completed = h.request("GET", "/api/run").body.run;
+  const completed = (await h.request("GET", "/api/run")).body.run;
   assert.equal(completed.id, started.body.run.id);
   assert.equal(completed.status, "completed");
   assert.equal(completed.result.briefing, "Synthetic checkpoint briefing.");
@@ -315,53 +321,53 @@ test("API starts one run, reports busy, and exposes its completed result", async
 test("API cancellation targets the active ID and acknowledges pending cancellation", async () => {
   const h = harness();
   const absent = "/api/run/00000000-0000-0000-0000-000000000000/cancel";
-  assert.equal(h.post(absent).status, 409);
-  const id = h.post("/api/run").body.run.id;
-  assert.equal(h.post(absent).status, 409);
+  assert.equal((await h.post(absent)).status, 409);
+  const id = (await h.post("/api/run")).body.run.id;
+  assert.equal((await h.post(absent)).status, 409);
   assert.equal(h.signal()?.aborted, false);
-  const cancelled = h.post(`/api/run/${id}/cancel`);
+  const cancelled = (await h.post(`/api/run/${id}/cancel`));
   assert.equal(cancelled.status, 202);
   assert.equal(cancelled.body.message, "Cancellation requested. Waiting for the workflow to stop.");
   assert.equal(cancelled.body.run.status, "running");
   assert.equal(h.signal()?.aborted, true);
-  assert.equal(h.post("/api/run").status, 409);
+  assert.equal((await h.post("/api/run")).status, 409);
   h.finish({ status: "completed", steps: [], briefing: "Late briefing must be suppressed." });
   for (let i = 0; i < 10; i++) await Promise.resolve();
-  const final = h.request("GET", "/api/run").body.run;
+  const final = (await h.request("GET", "/api/run")).body.run;
   assert.equal(final.status, "cancelled");
   assert.equal(final.result.briefing, undefined);
-  assert.equal(h.post(`/api/run/${id}/cancel`).status, 409);
+  assert.equal((await h.post(`/api/run/${id}/cancel`)).status, 409);
 });
 
-test("page route serves HTML without starting a workflow", () => {
+test("page route serves HTML without starting a workflow", async () => {
   const h = harness();
-  const page = h.request("GET", "/");
+  const page = (await h.request("GET", "/"));
   assert.equal(page.status, 200);
   assert.equal(page.body, renderWorkflowPage());
   assert.match(page.body, /id="start-workflow" type="button" disabled/);
   assert.match(page.body, /id="cancel-workflow" type="button" disabled/);
-  assert.equal(h.request("GET", "/", { host: "example.com" }).status, 403);
+  assert.equal((await h.request("GET", "/", { host: "example.com" })).status, 403);
   assert.equal(h.calls(), 0);
 });
 
-test("script route serves the fixed browser script and enforces the host check", () => {
+test("script route serves the fixed browser script and enforces the host check", async () => {
   const h = harness();
-  assert.deepEqual(h.request("GET", "/client.js"), {
+  assert.deepEqual((await h.request("GET", "/client.js")), {
     status: 200, body: "/* Synthetic browser script. */",
   });
-  assert.equal(h.request("GET", "/client.js", { host: "example.com" }).status, 403);
-  assert.equal(h.request("GET", "/../client.js").status, 404);
-  assert.equal(h.post("/client.js").status, 404);
+  assert.equal((await h.request("GET", "/client.js", { host: "example.com" })).status, 403);
+  assert.equal((await h.request("GET", "/../client.js")).status, 404);
+  assert.equal((await h.post("/client.js")).status, 404);
   assert.equal(h.calls(), 0);
 });
 
-test("unknown routes and unsupported methods never start a workflow", () => {
+test("unknown routes and unsupported methods never start a workflow", async () => {
   const h = harness();
   for (const [method, url] of [
     ["GET", "/unknown"], ["GET", "/api/run?start=true"], ["OPTIONS", "/api/run"],
     ["DELETE", "/api/run"], ["GET", "/api/run/00000000-0000-0000-0000-000000000000/cancel"],
-  ] as const) assert.equal(h.request(method, url).status, 404);
-  assert.equal(h.post("/api/run/not-an-id/cancel").status, 404);
-  assert.equal(h.post("/unknown").status, 404);
+  ] as const) assert.equal((await h.request(method, url)).status, 404);
+  assert.equal((await h.post("/api/run/not-an-id/cancel")).status, 404);
+  assert.equal((await h.post("/unknown")).status, 404);
   assert.equal(h.calls(), 0);
 });

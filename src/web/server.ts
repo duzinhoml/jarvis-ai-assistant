@@ -2,11 +2,16 @@ import {
   createServer,
   type ServerResponse,
   type IncomingHttpHeaders,
+  type IncomingMessage,
 } from "node:http";
-import type { WorkflowAdmission } from "../workflows/runTypes.js";
+import type {
+  CodingSessionRequest,
+  WorkflowAdmission,
+} from "../workflows/runTypes.js";
 import type { createWorkflowRunManager } from "./runManager.js";
 import { renderWorkflowPage } from "./page.js";
 import { readFileSync } from "node:fs";
+import { parseCodingSessionBody } from "../workflows/sessionRequest.js";
 
 type WorkflowRunManager = ReturnType<typeof createWorkflowRunManager>;
 
@@ -47,6 +52,46 @@ const sendJson = (
   response.setHeader("X-Content-Type-Options", "nosniff");
 
   response.end(JSON.stringify(body));
+};
+
+const readCodingSessionBody = async (
+  request: IncomingMessage,
+): Promise<string> => {
+  let totalBytes: number = 0;
+  let chunks: Buffer[] = [];
+  let tooLarge: boolean = false;
+
+  return new Promise<string>((resolve, reject) => {
+    request.on("data", (chunk: Buffer) => {
+      if (tooLarge) return;
+
+      totalBytes += chunk.length;
+      if (totalBytes > 2048) {
+        tooLarge = true;
+        chunks.length = 0;
+        reject(
+          new Error("The coding-session request body exceeds 2048 bytes."),
+        );
+        return;
+      }
+
+      chunks.push(chunk);
+    });
+
+    request.on("end", () => {
+      if (!tooLarge) {
+        resolve(Buffer.concat(chunks).toString("utf8"));
+      }
+    });
+
+    request.on("error", (error) => {
+      reject(error);
+    });
+
+    request.on("aborted", () => {
+      reject(new Error("The coding-session request was aborted."));
+    });
+  });
 };
 
 export const createWorkflowServer = (
@@ -107,7 +152,7 @@ export const createWorkflowServer = (
     "utf8",
   );
 
-  return createServer((request, response) => {
+  return createServer(async (request, response) => {
     const requestOrigin = originByHost.get(request.headers.host ?? "");
 
     if (requestOrigin === undefined) {
@@ -197,6 +242,33 @@ export const createWorkflowServer = (
     }
 
     if (request.method === "POST" && request.url === "/api/run") {
+      let parsedBody: CodingSessionRequest | null;
+
+      try {
+        const body = await readCodingSessionBody(request);
+        parsedBody = parseCodingSessionBody(body);
+        if (parsedBody === null) {
+          sendJson(response, 400, {
+            error:
+              "The coding-session request must contain only an optional goal of at most 300 characters.",
+          });
+          return;
+        }
+      } catch (error) {
+        sendJson(response, 400, {
+          error:
+            "The coding-session request body could not be read or exceeded 2048 bytes.",
+        });
+        return;
+      }
+
+      if (isShuttingDown()) {
+        sendJson(response, 503, {
+          error: "The workflow server is shutting down.",
+        });
+        return;
+      }
+
       const admission = readAdmission(request.headers);
       if (admission === null) {
         sendJson(response, 400, {
@@ -227,7 +299,7 @@ export const createWorkflowServer = (
         });
         return;
       }
-      const run = manager.startRun(admission ?? undefined);
+      const run = manager.startRun(admission ?? undefined, parsedBody);
       if (run === undefined) {
         sendJson(response, 409, { error: "A workflow is already running" });
         return;

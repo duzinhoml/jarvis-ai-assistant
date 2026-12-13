@@ -2,16 +2,16 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 32: Start voice and the shared workflow service with one command and coordinate their lifecycle.
+Mark II, Milestone 33: Add an optional coding-session goal from the Mac browser or iPhone to the shared briefing.
 
 ## Last completed step
 
-Completed coordinated startup and shutdown. All 494 tests and static checks passed, along with Mac/iPhone access, restart, and repeated shutdown checks.
+Session goals passed 515 tests, static checks, and live Mac/iPhone checks for submission, refresh, blank goals, voice compatibility, and literal text.
 
 ## Next small step
 
-Review and commit Milestone 32, then choose the next milestone. Launcher commands and validation details are in the README.
+Review and commit Milestone 33, then choose the next milestone. Goal behavior, limits, and validation results are in the README.
 
 ## Known blockers
 
-One shutdown needed a force-stop; the cause is unconfirmed. Three speaking retests passed. Keep diagnostics and investigate if it recurs.
+No new blocker. Milestone 32 had one unexplained forced shutdown; three retests passed. Keep its diagnostics and investigate if it recurs.

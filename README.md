@@ -225,7 +225,7 @@ Retrieval explicitly normalizes `rovers` to `rover` and `boats` to `boat` to han
 
 Apple Music controls require an explicit target, such as “Jarvis, pause Apple Music.” They do not control the YouTube study playlist or other players.
 
-To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **494 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
+To check types without compiling, run `npx tsc --noEmit`. Run `npm test` for **515 isolated regression tests** covering direct routing, memory retrieval, model cancellation and streaming, speech routing/replay, PCM packets, native acknowledgments/controller behavior, latency logs, WAV headers, and audio cleanup. The script runs `tsx --test src/tests/*.ts`; helpers are under `src/tests/helpers/`. These tests use synthetic data and substituted providers without reading saved memory, loading real credentials, starting audio, or making model requests. Temporary forced-provider throws must be removed for primary-path tests to run as intended. The native helper also provides offline self-tests that do not start microphone capture or speaker playback:
 
 ```bash
 swift native/audio/main.swift --test-streaming-buffer
@@ -255,6 +255,16 @@ Git errors, malformed/truncated output, and unsupported records such as merge co
 
 Validation: **430 automated tests**, TypeScript, JavaScript syntax, and whitespace checks. Git tests use synthetic status output and substituted process execution rather than reading the user's working tree or running Git against it. User-run checks passed four-step results and branch/count comparison in the browser, private iPhone display, the spoken combined briefing and return to readiness, and interruption by a replacement time command without resuming the old briefing. Git process failure, invalid/conflicted output, and cancellation races were tested synthetically. Git status is a snapshot; it is refreshed on the next explicit Prepare request rather than continuously monitored.
 
+
+### Optional Coding-Session Goals (Milestone 33)
+
+The Mac browser and private iPhone page accept an optional session goal before Prepare. For example, “Improve memory retrieval” appears as `Session goal: Improve memory retrieval` above the Git and checkpoint briefing. The goal is plain text: it does not modify the checkpoint, invoke a model, or add workflow actions. Markup is displayed literally through the existing text-only rendering.
+
+Goals are trimmed and limited to 300 characters by JavaScript string length. The server accepts only an optional string `goal` property, with a 2048-byte HTTP body limit; malformed JSON, unknown properties, invalid types, and oversized input are rejected before admission. Empty bodies remain valid for existing voice callers. After body collection, shutdown and admission are checked again before execution.
+
+The manager stores a cloned request per run and supplies a separate clone to its executor. Replaying an admission keeps the original goal; later goal-free requests do not inherit it. Completed briefings survive page refresh while the run remains in the service's bounded in-memory history. Restarting the service clears that history. The input draft remains on the current page after submission or connection failure, but is not saved across page refreshes.
+
+Validation: **515 automated tests**, TypeScript, browser JavaScript syntax, and whitespace checks passed. Added coverage includes parsing and normalization, split UTF-8 body chunks, invalid/oversized/aborted reads, shutdown during collection, goal isolation and replay, snapshot validation, full-length goal briefings, and browser submission. User-run checks passed iPhone goal submission, refresh recovery, blank goals, shared Mac display, subsequent goal-free voice Prepare, and literal markup display on both devices.
 
 ### Coordinated Startup and Shutdown (Milestone 32)
 

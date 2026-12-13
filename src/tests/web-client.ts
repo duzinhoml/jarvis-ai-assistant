@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 
 class Element {
   disabled = true;
+  value = "";
   textContent = "";
   children: Element[] = [];
   click: () => Promise<void> = async () => {};
@@ -17,7 +18,7 @@ class Element {
 }
 
 function harness() {
-  const elements = new Map(["start-workflow", "cancel-workflow", "workflow-status", "workflow-steps", "workflow-briefing"]
+  const elements = new Map(["start-workflow", "cancel-workflow", "workflow-status", "workflow-steps", "workflow-briefing", "session-goal"]
     .map(id => [id, new Element()]));
   const requests: { url: string; options: RequestInit | undefined;
     resolve: (value: unknown) => void; reject: (error: Error) => void }[] = [];
@@ -57,6 +58,37 @@ function harness() {
 }
 async function flush() { for (let i = 0; i < 12; i++) await Promise.resolve(); }
 const running = { id: "synthetic-run", status: "running" };
+
+test("browser sends trimmed goal JSON and retains the draft after a connection failure", async () => {
+  const h = harness(); h.reply(0, null); await flush();
+  h.element("session-goal").value = "  Practice React  ";
+  const start = h.element("start-workflow").click();
+  const options = h.requests[1]!.options!;
+  assert.equal((options.headers as Record<string, string>)["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(options.body as string), { goal: "Practice React" });
+  h.element("session-goal").value = "Next goal";
+  assert.deepEqual(JSON.parse(options.body as string), { goal: "Practice React" });
+  h.requests[1]!.reject(new Error("Synthetic connection failure"));
+  await start;
+  assert.equal(h.element("session-goal").value, "Next goal");
+});
+
+test("browser sends a JSON object for blank goals", async () => {
+  const h = harness(); h.reply(0, null); await flush();
+  h.element("session-goal").value = " \t\n ";
+  const start = h.element("start-workflow").click();
+  assert.equal(h.requests[1]!.options?.body, "{}");
+  h.reply(1, running, 202); await start;
+});
+
+test("browser rejects an oversized goal without starting work or disabling Prepare", async () => {
+  const h = harness(); h.reply(0, null); await flush();
+  h.element("session-goal").value = "x".repeat(301);
+  await h.element("start-workflow").click();
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.element("start-workflow").disabled, false);
+  assert.equal(h.element("workflow-status").textContent, "Keep your session goal to 300 characters or fewer.");
+});
 
 test("browser loads status without starting work, then starts and polls to completion", async () => {
   const h = harness();

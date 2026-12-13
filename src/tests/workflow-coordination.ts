@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import { parseCodingSessionBody } from "../workflows/sessionRequest.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -17,7 +19,7 @@ const result = (briefing = "Synthetic shared briefing."): WorkflowResult => ({
 });
 async function flush() { for (let i = 0; i < 30; i++) await Promise.resolve(); }
 
-function harness(beforeVoicePost?: () => void, scenario: {
+function harness(beforeVoicePost?: () => void | Promise<void>, scenario: {
   loseAcknowledgment?: boolean;
   delayStart?: boolean;
   abortOnStart?: AbortController;
@@ -37,8 +39,9 @@ function harness(beforeVoicePost?: () => void, scenario: {
     define: { "import.meta.url": JSON.stringify(new URL("../web/server.ts", import.meta.url).href) },
   }).code;
   runInNewContext(serverSource, {
-    module: serverModule, exports: serverModule.exports, URL,
+    module: serverModule, exports: serverModule.exports, URL, Buffer,
     require(name: string) {
+      if (name === "../workflows/sessionRequest.js") return { parseCodingSessionBody };
       if (name === "./page.js") return { renderWorkflowPage: () => "Synthetic page" };
       if (name === "node:fs") return { readFileSync: () => "/* Synthetic script */" };
       assert.equal(name, "node:http");
@@ -47,18 +50,21 @@ function harness(beforeVoicePost?: () => void, scenario: {
   });
   (serverModule.exports as typeof import("../web/server.js")).createWorkflowServer(manager, origin);
 
-  function request(method: string, path: string, headers: IncomingHttpHeaders = { host }) {
+  async function request(method: string, path: string, headers: IncomingHttpHeaders = { host }) {
     const response = { statusCode: 0, body: "", ends: 0,
       setHeader() {}, end(body: string) { this.body = body; this.ends++; } };
-    listener({ method, url: path, headers } as Parameters<RequestListener>[0],
+    const incoming = Object.assign(new EventEmitter(), { method, url: path, headers });
+    const pending = listener(incoming as unknown as Parameters<RequestListener>[0],
       response as unknown as Parameters<RequestListener>[1]);
+    incoming.emit("end");
+    await pending;
     assert.equal(response.ends, 1);
     return { status: response.statusCode, body: JSON.parse(response.body) };
   }
   const browserPost = (path = "/api/run") => request("POST", path,
     { host, origin, "x-jarvis-request": "workflow" });
   const voiceCalls: { method: string; path: string }[] = [];
-  const delayedStarts: (() => number)[] = [];
+  const delayedStarts: (() => Promise<number>)[] = [];
   const pauses: (() => void)[] = [];
   const clientModule = { exports: {} };
   runInNewContext(transformSync(readFileSync(new URL("../workflows/client.ts", import.meta.url), "utf8"), {
@@ -86,16 +92,16 @@ function harness(beforeVoicePost?: () => void, scenario: {
       assert.equal(parsed.origin, origin);
       const method = options.method ?? "GET";
       voiceCalls.push({ method, path: parsed.pathname });
-      if (method === "POST" && parsed.pathname === "/api/run") beforeVoicePost?.();
+      if (method === "POST" && parsed.pathname === "/api/run") await beforeVoicePost?.();
       const headers: IncomingHttpHeaders = { host };
       new Headers(options.headers).forEach((value, name) => { headers[name] = value; });
       const isStart = method === "POST" && parsed.pathname === "/api/run";
       if (isStart && scenario.delayStart) {
-        delayedStarts.push(() => request(method, parsed.pathname, headers).status);
+        delayedStarts.push(async () => (await request(method, parsed.pathname, headers)).status);
         scenario.abortOnStart?.abort();
         throw new Error("Synthetic delayed request and lost acknowledgment");
       }
-      const response = request(method, parsed.pathname, headers);
+      const response = await request(method, parsed.pathname, headers);
       if (isStart) {
         if (scenario.completeOnStart) { finish(result()); await flush(); }
         scenario.abortOnStart?.abort();
@@ -115,7 +121,7 @@ function harness(beforeVoicePost?: () => void, scenario: {
 
 test("a browser-owned workflow makes voice busy without starting or cancelling extra work", async () => {
   const h = harness();
-  const browser = h.browserPost();
+  const browser = (await h.browserPost());
   assert.equal(browser.status, 202);
   assert.equal((await h.requestCodingSession()).status, "busy");
   assert.equal(h.calls(), 1);
@@ -127,9 +133,9 @@ test("a browser-owned workflow makes voice busy without starting or cancelling e
 test("a voice-owned workflow is visible to the browser and rejects simultaneous browser work", async () => {
   const h = harness();
   const voice = h.requestCodingSession(); await flush();
-  const visible = h.request("GET", "/api/run").body.run;
+  const visible = (await h.request("GET", "/api/run")).body.run;
   assert.equal(visible.status, "running");
-  assert.equal(h.browserPost().status, 409);
+  assert.equal((await h.browserPost()).status, 409);
   assert.equal(h.calls(), 1);
   h.finish(); await flush(); h.resume();
   const outcome = await voice;
@@ -142,7 +148,7 @@ test("a voice-owned workflow is visible to the browser and rejects simultaneous 
 
 test("a browser claim between voice preflight and POST wins atomically", async () => {
   let browserStatus = 0;
-  const h = harness(() => { browserStatus = h.browserPost().status; });
+  const h = harness(async () => { browserStatus = (await h.browserPost()).status; });
   assert.equal((await h.requestCodingSession()).status, "busy");
   assert.equal(browserStatus, 202);
   assert.equal(h.calls(), 1);
@@ -158,7 +164,7 @@ test("voice interruption cancels its accepted run and retains the slot until exe
   controller.abort();
   assert.equal((await voice).status, "cancelled");
   assert.equal(h.signal()?.aborted, true);
-  assert.equal(h.browserPost().status, 409);
+  assert.equal((await h.browserPost()).status, 409);
   assert.equal(h.voiceCalls.at(-1)!.path, `/api/run/${id}/cancel`);
   h.finish(); await flush();
   assert.equal(h.manager.getRun(id)?.status, "cancelled");
@@ -169,7 +175,7 @@ test("browser cancellation of a voice run is observed without replay or an extra
   const h = harness();
   const voice = h.requestCodingSession(); await flush();
   const id = h.manager.getCurrentRun()!.id;
-  assert.equal(h.browserPost(`/api/run/${id}/cancel`).status, 202);
+  assert.equal((await h.browserPost(`/api/run/${id}/cancel`)).status, 202);
   assert.equal(h.signal()?.aborted, true);
   h.finish({ status: "cancelled", steps: [] }); await flush(); h.resume();
   const outcome = await voice;
@@ -184,7 +190,7 @@ test("a newer browser run cannot replace the voice client's completed result or 
   const voice = h.requestCodingSession(); await flush();
   const voiceId = h.manager.getCurrentRun()!.id;
   h.finish(result("Voice-owned result")); await flush();
-  const browser = h.browserPost();
+  const browser = (await h.browserPost());
   assert.equal(browser.status, 202);
   assert.notEqual(browser.body.run.id, voiceId);
   h.resume();
@@ -218,9 +224,9 @@ test("cancellation beats a delayed start and cannot accidentally cancel a newer 
   assert.equal(h.calls(), 0);
   const cancelledId = h.manager.getCurrentRun()!.id;
   assert.equal(h.manager.getRun(cancelledId)?.status, "cancelled");
-  const browser = h.browserPost();
+  const browser = (await h.browserPost());
   assert.equal(browser.status, 202);
-  assert.equal(h.deliverDelayedStart(), 202);
+  assert.equal((await h.deliverDelayedStart()), 202);
   assert.equal(h.calls(), 1);
   assert.equal(h.manager.getCurrentRun()?.id, browser.body.run.id);
   assert.equal(h.signal()?.aborted, false);
@@ -233,7 +239,7 @@ test("a lost acknowledgment during interruption still cancels the accepted execu
   assert.equal((await h.requestCodingSession(controller.signal)).status, "cancelled");
   assert.equal(h.calls(), 1);
   assert.equal(h.signal()?.aborted, true);
-  assert.equal(h.browserPost().status, 409);
+  assert.equal((await h.browserPost()).status, 409);
   h.finish(); await flush();
   assert.equal(h.manager.getCurrentRun()?.status, "cancelled");
 });

@@ -13,6 +13,34 @@ Connect the workflow.
 None.
 `;
 
+test("an empty session request preserves the original briefing exactly", async () => {
+  const dependencies = {
+    openWorkspace: async () => {},
+    readCheckpoint: async () => validCheckpoint,
+    readGitStatus: async () => "# branch.head main\0",
+  };
+  const config = { workspacePath: "/synthetic/project" };
+  const original = await prepareCodingSession(config, dependencies);
+  const empty = await prepareCodingSession(config, dependencies, undefined, {});
+  assert.equal(original.status, "completed");
+  assert.deepEqual(empty, original);
+  assert.ok(empty.briefing?.startsWith("Git branch: main"));
+});
+
+test("a session goal is included in full without changing checkpoint actions", async () => {
+  const calls: string[] = [];
+  const goal = "Practice React. " + "x".repeat(280);
+  const result = await prepareCodingSession({ workspacePath: "/synthetic/project" }, {
+    openWorkspace: async () => { calls.push("open"); },
+    readCheckpoint: async () => { calls.push("checkpoint"); return validCheckpoint; },
+    readGitStatus: async () => { calls.push("git"); return "# branch.head main\0"; },
+  }, undefined, { goal });
+  assert.equal(result.status, "completed");
+  assert.deepEqual(calls, ["open", "checkpoint", "git"]);
+  assert.ok(result.briefing?.startsWith(`Session goal: ${goal}\n\nGit branch: main`));
+  assert.ok(result.briefing?.includes("Next step: Connect the workflow."));
+});
+
 test("successful coding preparation opens, reads, and returns a factual briefing in order", async () => {
   const controller = new AbortController();
   const calls: string[] = [];

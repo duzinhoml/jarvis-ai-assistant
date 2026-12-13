@@ -14,6 +14,23 @@ const completed = (): WorkflowRun => ({
   },
 });
 
+test("run snapshots accept optional session requests and clone their goal", () => {
+  assert.ok(parseWorkflowRun({ id, status: "running" }));
+  assert.ok(parseWorkflowRun({ id, status: "running", request: {} }));
+  const source = { id, status: "running", request: { goal: "Practice React" } };
+  const parsed = parseWorkflowRun(source)!;
+  assert.deepEqual(parsed.request, source.request);
+  parsed.request!.goal = "Changed clone";
+  assert.equal(source.request.goal, "Practice React");
+});
+
+test("run snapshots reject invalid session request fields", () => {
+  for (const request of [null, [], "Practice React", 42, { extra: true },
+    { goal: false }, { goal: "x".repeat(301) }]) {
+    assert.equal(parseWorkflowRun({ id, status: "running", request }), undefined);
+  }
+});
+
 test("run snapshot parser accepts running and terminal snapshots and clones nested results", () => {
   assert.deepEqual(parseWorkflowRun({ id, status: "running" }), { id, status: "running" });
   for (const status of ["failed", "cancelled"] as const) {

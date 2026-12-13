@@ -14,6 +14,12 @@ export const renderWorkflowPage = (): string => {
       h1 { line-height: 1.2; margin-bottom: 12px; }
       h2 { font-size: 1.15rem; margin-top: 0; }
       .intro, .note { color: #becdd7; }
+      label[for="session-goal"] { display: block; margin: 24px 0 8px; font-weight: 600; }
+      #session-goal { display: block; width: 100%; font: inherit; resize: vertical;
+        padding: 12px; border: 1px solid #8095a4; border-radius: 8px;
+        background: #182630; color: #eef4f8; }
+      #session-goal::placeholder { color: #becdd7; opacity: 1; }
+      #session-goal:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
       .controls { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 16px; }
       button { font: inherit; font-weight: 600; padding: 12px 18px; border: 1px solid #8095a4;
         border-radius: 8px; background: #203443; color: #eef4f8; cursor: pointer; }
@@ -41,6 +47,9 @@ export const renderWorkflowPage = (): string => {
       <h1>JARVIS Coding Session</h1>
       <p class="intro">Open your JARVIS workspace in Visual Studio Code and read your checkpoint briefing.</p>
       <p class="note">Local access on this Mac. Opening this page does not start a workflow.</p>
+      <label for="session-goal">Session goal (optional)</label>
+      <textarea id="session-goal" maxlength="300" rows="3" placeholder="For example: Improve memory retrieval." aria-describedby="session-goal-help"></textarea>
+      <p id="session-goal-help" class="note">Add a goal to your briefing, up to 300 characters. This does not change your checkpoint or run additional actions.</p>
       <div class="controls">
       <button id="start-workflow" type="button" disabled>
         Prepare coding session
