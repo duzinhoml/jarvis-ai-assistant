@@ -12,11 +12,18 @@ import type { createWorkflowRunManager } from "./runManager.js";
 import { renderWorkflowPage } from "./page.js";
 import { readFileSync } from "node:fs";
 import { parseCodingSessionBody } from "../workflows/sessionRequest.js";
+import type { createCodingSessionHandoffStore } from "../workflows/handoffStore.js";
+import { parseHandoffSaveBody } from "../workflows/handoffValidation.js";
+
+type CodingSessionHandoffStore = ReturnType<
+  typeof createCodingSessionHandoffStore
+>;
 
 type WorkflowRunManager = ReturnType<typeof createWorkflowRunManager>;
 
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 const readAdmission = (
   headers: IncomingHttpHeaders,
 ): WorkflowAdmission | null | undefined => {
@@ -54,8 +61,9 @@ const sendJson = (
   response.end(JSON.stringify(body));
 };
 
-const readCodingSessionBody = async (
+const readRequestBody = async (
   request: IncomingMessage,
+  maxBytes: number = 2048,
 ): Promise<string> => {
   let totalBytes: number = 0;
   let chunks: Buffer[] = [];
@@ -66,12 +74,10 @@ const readCodingSessionBody = async (
       if (tooLarge) return;
 
       totalBytes += chunk.length;
-      if (totalBytes > 2048) {
+      if (totalBytes > maxBytes) {
         tooLarge = true;
         chunks.length = 0;
-        reject(
-          new Error("The coding-session request body exceeds 2048 bytes."),
-        );
+        reject(new Error(`The request body exceeds ${maxBytes} bytes.`));
         return;
       }
 
@@ -99,6 +105,7 @@ export const createWorkflowServer = (
   expectedOrigin: string,
   isShuttingDown: () => boolean = () => false,
   remoteOrigin?: string,
+  handoffStore?: CodingSessionHandoffStore,
 ) => {
   const originUrl = new URL(expectedOrigin);
 
@@ -214,6 +221,26 @@ export const createWorkflowServer = (
       return;
     }
 
+    if (request.method === "GET" && request.url === "/api/handoff") {
+      if (!handoffStore) {
+        sendJson(response, 503, {
+          error: "Coding-session handoff storage is unavailable.",
+        });
+        return;
+      }
+
+      try {
+        const note = await handoffStore.load();
+        sendJson(response, 200, { note });
+        return;
+      } catch (error) {
+        sendJson(response, 500, {
+          error: "The saved coding-session handoff could not be loaded.",
+        });
+        return;
+      }
+    }
+
     const lookupRunId = request.url?.match(
       /^\/api\/run\/([0-9a-f-]{36})$/,
     )?.[1];
@@ -245,7 +272,7 @@ export const createWorkflowServer = (
       let parsedBody: CodingSessionRequest | null;
 
       try {
-        const body = await readCodingSessionBody(request);
+        const body = await readRequestBody(request);
         parsedBody = parseCodingSessionBody(body);
         if (parsedBody === null) {
           sendJson(response, 400, {
@@ -307,6 +334,54 @@ export const createWorkflowServer = (
 
       sendJson(response, 202, { run });
       return;
+    }
+
+    if (request.method === "POST" && request.url === "/api/handoff") {
+      if (!handoffStore) {
+        sendJson(response, 503, {
+          error: "Coding-session handoff storage is unavailable.",
+        });
+        return;
+      }
+
+      let parsedBody: string | null;
+
+      try {
+        const body = await readRequestBody(request, 16384);
+
+        parsedBody = parseHandoffSaveBody(body);
+        if (parsedBody === null) {
+          sendJson(response, 400, {
+            error:
+              "The handoff request must contain only content of between 1 and 2000 characters.",
+          });
+          return;
+        }
+
+        if (isShuttingDown()) {
+          sendJson(response, 503, {
+            error: "The workflow server is shutting down.",
+          });
+          return;
+        }
+      } catch (error) {
+        sendJson(response, 400, {
+          error:
+            "The handoff request body could not be read or exceeded 16384 bytes.",
+        });
+        return;
+      }
+
+      try {
+        const note = await handoffStore.save(parsedBody);
+        sendJson(response, 200, { note });
+        return;
+      } catch (error) {
+        sendJson(response, 500, {
+          error: "The coding-session handoff could not be saved.",
+        });
+        return;
+      }
     }
 
     const cancelRunId = request.url?.match(

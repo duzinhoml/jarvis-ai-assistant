@@ -1,3 +1,4 @@
+import { parseHandoffSaveBody } from "../workflows/handoffValidation.js";
 import { EventEmitter } from "node:events";
 import { parseCodingSessionBody } from "../workflows/sessionRequest.js";
 import { test } from "node:test";
@@ -42,6 +43,7 @@ function harness(beforeVoicePost?: () => void | Promise<void>, scenario: {
     module: serverModule, exports: serverModule.exports, URL, Buffer,
     require(name: string) {
       if (name === "../workflows/sessionRequest.js") return { parseCodingSessionBody };
+      if (name === "../workflows/handoffValidation.js") return { parseHandoffSaveBody };
       if (name === "./page.js") return { renderWorkflowPage: () => "Synthetic page" };
       if (name === "node:fs") return { readFileSync: () => "/* Synthetic script */" };
       assert.equal(name, "node:http");

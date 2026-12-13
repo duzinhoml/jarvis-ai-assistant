@@ -3,7 +3,13 @@ const cancelButton = document.getElementById("cancel-workflow");
 const statusText = document.getElementById("workflow-status");
 const stepsList = document.getElementById("workflow-steps");
 const briefingText = document.getElementById("workflow-briefing");
+
 const sessionGoalInput = document.getElementById("session-goal");
+
+const handoffContentInput = document.getElementById("handoff-content");
+const saveHandoffButton = document.getElementById("save-handoff");
+const handoffStatusText = document.getElementById("handoff-status");
+const handoffUpdatedText = document.getElementById("handoff-updated");
 
 let currentRun = null;
 let pollTimer = null;
@@ -247,4 +253,103 @@ cancelButton.addEventListener("click", async () => {
   }
 });
 
+const readHandoffNote = (data) => {
+  const note = data?.note;
+  if (note === null) return null;
+
+  if (typeof note !== "object" || note === null || Array.isArray(note)) {
+    throw new Error("The server returned an invalid handoff note.");
+  }
+
+  if (
+    typeof note.content !== "string" ||
+    !note.content.trim().length ||
+    note.content.length > 2000 ||
+    typeof note.updatedAt !== "string"
+  ) {
+    throw new Error("The server returned an invalid handoff note.");
+  }
+
+  const date = new Date(note.updatedAt);
+  if (Number.isNaN(date.getTime()) || date.toISOString() !== note.updatedAt) {
+    throw new Error("The server returned an invalid handoff note.");
+  }
+
+  return note;
+};
+
+const loadHandoff = async () => {
+  handoffContentInput.disabled = true;
+  saveHandoffButton.disabled = true;
+  handoffStatusText.textContent = "Loading saved handoff...";
+
+  try {
+    const { response, data } = await fetchJson("/api/handoff");
+    if (!response.ok)
+      throw new Error("The saved handoff request was not accepted.");
+
+    const note = readHandoffNote(data);
+    const formattedDate =
+      note !== null ? new Date(note.updatedAt).toLocaleString() : "";
+    handoffContentInput.value = note ? note.content : "";
+    handoffUpdatedText.textContent = note ? `Last saved: ${formattedDate}` : "";
+
+    handoffContentInput.disabled = false;
+    saveHandoffButton.disabled = false;
+    handoffStatusText.textContent = note
+      ? "Saved handoff loaded. Edits are saved only when you press Save."
+      : "No saved handoff yet. Write a note and press Save.";
+  } catch (error) {
+    handoffContentInput.disabled = true;
+    saveHandoffButton.disabled = true;
+    handoffStatusText.textContent =
+      "Could not load the saved handoff. Refresh the page to try again.";
+  }
+};
+
+saveHandoffButton.addEventListener("click", async () => {
+  if (saveHandoffButton.disabled === true) return;
+
+  const content = handoffContentInput.value.trim();
+  if (!content.length || content.length > 2000) {
+    handoffStatusText.textContent =
+      "Write a handoff note between 1 and 2000 characters before saving.";
+    return;
+  }
+
+  handoffContentInput.disabled = true;
+  saveHandoffButton.disabled = true;
+  handoffStatusText.textContent = "Saving handoff...";
+
+  try {
+    const { response, data } = await fetchJson("/api/handoff", {
+      method: "POST",
+      headers: {
+        "x-jarvis-request": "workflow",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ content }),
+    });
+
+    const note = readHandoffNote(data);
+
+    if (!response.ok || note === null)
+      throw new Error("The handoff save was not confirmed.");
+
+    const formattedDate = new Date(note.updatedAt).toLocaleString();
+
+    handoffContentInput.value = note.content;
+    handoffUpdatedText.textContent = `Last saved: ${formattedDate}`;
+    handoffStatusText.textContent =
+      "Handoff saved. It will be available after refreshing or restarting JARVIS.";
+  } catch (error) {
+    handoffStatusText.textContent =
+      "Could not confirm the save. Your draft is still here; the saved note may have changed.";
+  } finally {
+    handoffContentInput.disabled = false;
+    saveHandoffButton.disabled = false;
+  }
+});
+
 refreshRun();
+loadHandoff();

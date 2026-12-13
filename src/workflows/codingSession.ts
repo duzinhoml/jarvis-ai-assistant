@@ -8,12 +8,14 @@ import { parseProjectCheckpoint } from "./checkpoint.js";
 import { buildCheckpointBriefing, buildGitStatusBriefing } from "./briefing.js";
 import { parseGitStatus } from "./gitStatus.js";
 import type { CodingSessionRequest } from "./runTypes.js";
+import type { CodingSessionHandoff } from "./handoffTypes.js";
 
 export const prepareCodingSession = async (
   config: CodingSessionConfig,
   dependencies: CodingSessionDependencies,
   signal?: AbortSignal,
   request?: CodingSessionRequest,
+  handoff?: CodingSessionHandoff | null,
 ): Promise<WorkflowResult> => {
   const steps: WorkflowStepResult[] = [];
 
@@ -313,7 +315,8 @@ export const prepareCodingSession = async (
     };
   }
 
-  const briefing = `${request?.goal ? `Session goal: ${request.goal}\n\n` : ""}${buildGitStatusBriefing(gitSummary)}\n\n${buildCheckpointBriefing(checkpoint)}`;
+  const briefing = `${request?.goal ? `Session goal: ${request.goal}\n\n` : ""}${handoff ? `Saved handoff:\n${handoff.content}\n\n` : ""}${buildGitStatusBriefing(gitSummary)}\n\n${buildCheckpointBriefing(checkpoint)}`;
+
   steps.push({
     status: "completed",
     step: "prepare_briefing",

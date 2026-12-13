@@ -5,17 +5,24 @@ import {
   codingSessionConfig,
   macCodingSessionDependencies,
 } from "../workflows/index.js";
+import { codingSessionHandoffPath } from "../workflows/config.js";
+import { createCodingSessionHandoffStore } from "../workflows/handoffStore.js";
 
 const port: number = 3210;
 const origin: string = `http://127.0.0.1:${port}`;
 const remoteOrigin = process.argv[2];
 
-const manager = createWorkflowRunManager((signal, request) => {
+const handoffStore = createCodingSessionHandoffStore(codingSessionHandoffPath);
+
+const manager = createWorkflowRunManager(async (signal, request) => {
+  const handoff = await handoffStore.load();
+
   return prepareCodingSession(
     codingSessionConfig,
     macCodingSessionDependencies,
     signal,
     request,
+    handoff,
   );
 });
 
@@ -25,6 +32,7 @@ const server = createWorkflowServer(
   origin,
   () => shuttingDown,
   remoteOrigin,
+  handoffStore,
 );
 
 server.on("error", () => {

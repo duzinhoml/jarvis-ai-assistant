@@ -14,12 +14,12 @@ export const renderWorkflowPage = (): string => {
       h1 { line-height: 1.2; margin-bottom: 12px; }
       h2 { font-size: 1.15rem; margin-top: 0; }
       .intro, .note { color: #becdd7; }
-      label[for="session-goal"] { display: block; margin: 24px 0 8px; font-weight: 600; }
-      #session-goal { display: block; width: 100%; font: inherit; resize: vertical;
+      label[for="session-goal"], label[for="handoff-content"] { display: block; margin: 24px 0 8px; font-weight: 600; }
+      textarea { display: block; width: 100%; font: inherit; resize: vertical;
         padding: 12px; border: 1px solid #8095a4; border-radius: 8px;
         background: #182630; color: #eef4f8; }
-      #session-goal::placeholder { color: #becdd7; opacity: 1; }
-      #session-goal:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
+      textarea::placeholder { color: #becdd7; opacity: 1; }
+      textarea:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
       .controls { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 16px; }
       button { font: inherit; font-weight: 600; padding: 12px 18px; border: 1px solid #8095a4;
         border-radius: 8px; background: #203443; color: #eef4f8; cursor: pointer; }
@@ -60,6 +60,15 @@ export const renderWorkflowPage = (): string => {
       </div>
       <p id="workflow-status" role="status" aria-live="polite" aria-atomic="true">Connecting to the workflow server…</p>
       <noscript><p>Enable JavaScript to prepare a coding session and view workflow status.</p></noscript>
+      <section aria-labelledby="handoff-heading">
+        <h2 id="handoff-heading">Coding-session handoff</h2>
+        <label for="handoff-content">Handoff note</label>
+        <textarea id="handoff-content" maxlength="2000" rows="6" disabled aria-describedby="handoff-help" placeholder="Completed: Added session goals.&#10;Stopped at: Planning persistent notes.&#10;Next: Connect the handoff editor."></textarea>
+        <p id="handoff-help" class="note">Save where you stopped and what to do next, up to 2000 characters. Saving replaces the shared note on your Mac. Unsaved edits are lost when you refresh.</p>
+        <button id="save-handoff" type="button" disabled>Save handoff note</button>
+        <p id="handoff-status" role="status" aria-live="polite" aria-atomic="true">Loading saved handoff…</p>
+        <p id="handoff-updated" class="note"></p>
+      </section>
       <section aria-labelledby="steps-heading">
         <h2 id="steps-heading">Step outcomes</h2>
         <p class="note">Step outcomes appear after the workflow stops. Cancelling cannot undo actions already completed.</p>

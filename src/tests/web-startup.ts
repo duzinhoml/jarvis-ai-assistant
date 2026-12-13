@@ -3,9 +3,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { transformSync } from "esbuild";
+import type { CodingSessionHandoff } from "../workflows/handoffTypes.js";
+import type { CodingSessionRequest } from "../workflows/runTypes.js";
+import { prepareCodingSession } from "../workflows/codingSession.js";
 
 function harness(active = false, remoteOrigin?: string, ipc: {
   enabled?: boolean; sendError?: Error; deferListen?: boolean;
+  loadHandoff?: () => Promise<CodingSessionHandoff | null>;
+  prepare?: (signal: AbortSignal) => unknown;
 } = {}) {
   const signals = new Map<string, () => void>();
   const events = new Map<string, () => void>();
@@ -16,6 +21,7 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   const notifications: unknown[] = [];
   let onListening!: () => void;
   const calls = { close: 0, forceClose: 0, execute: 0 };
+  const preparations: { request: CodingSessionRequest | undefined; handoff: CodingSessionHandoff | null | undefined }[] = [];
   const processMock = { argv: ["node", "synthetic-main.ts", ...(remoteOrigin === undefined ? [] : [remoteOrigin])],
     connected: ipc.enabled === true,
     send: ipc.enabled ? (message: unknown, callback: (error: Error | null) => void) => {
@@ -23,10 +29,11 @@ function harness(active = false, remoteOrigin?: string, ipc: {
     } : undefined,
     exitCode: 0, on: (event: string, callback: () => void) => signals.set(event, callback) };
   let onClosed!: () => void;
-  let execute!: (signal: AbortSignal) => unknown;
+  let execute!: (signal: AbortSignal, request?: CodingSessionRequest) => unknown;
   let isShuttingDown!: () => boolean;
   const config = {};
   const dependencies = {};
+  const handoffStore = { load: ipc.loadHandoff ?? (async () => null), save: async () => { throw new Error("Unexpected save"); } };
   const server = {
     on: (event: string, callback: () => void) => events.set(event, callback),
     listen(port: number, hostname: string, callback: () => void) {
@@ -45,16 +52,24 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   };
   const imports: Record<string, unknown> = {
     "./runManager.js": { createWorkflowRunManager(callback: typeof execute) { execute = callback; return manager; } },
-    "./server.js": { createWorkflowServer(value: unknown, origin: string, closing: () => boolean, configuredRemote?: string) {
+    "./server.js": { createWorkflowServer(value: unknown, origin: string, closing: () => boolean, configuredRemote?: string, store?: unknown) {
+      assert.equal(store, handoffStore);
       assert.equal(configuredRemote, remoteOrigin);
       isShuttingDown = closing;
       assert.equal(value, manager); assert.equal(origin, "http://127.0.0.1:3210"); return server;
     } },
+    "../workflows/config.js": { codingSessionHandoffPath: "/synthetic/handoff.json" },
+    "../workflows/handoffStore.js": { createCodingSessionHandoffStore(path: string) {
+      assert.equal(path, "/synthetic/handoff.json"); return handoffStore;
+    } },
     "../workflows/index.js": {
       codingSessionConfig: config, macCodingSessionDependencies: dependencies,
-      prepareCodingSession(value: unknown, ops: unknown, signal: AbortSignal) {
+      prepareCodingSession(value: unknown, ops: unknown, signal: AbortSignal, request?: CodingSessionRequest, handoff?: CodingSessionHandoff | null) {
         assert.equal(value, config); assert.equal(ops, dependencies);
-        assert.equal(signal.aborted, false); calls.execute++;
+        preparations.push({ request, handoff });
+        calls.execute++;
+        if (ipc.prepare) return ipc.prepare(signal);
+        assert.equal(signal.aborted, false);
         return Promise.resolve({ status: "completed", steps: [] });
       },
     },
@@ -70,9 +85,52 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   });
   return { signals, events, timers, logs, errors, cancelled, calls, processMock, notifications,
     listenReady: () => onListening(),
-    closeComplete: () => onClosed(), execute: (signal: AbortSignal) => execute(signal),
+    closeComplete: () => onClosed(), execute: (signal: AbortSignal, request?: CodingSessionRequest) => execute(signal, request),
+    preparations,
     isShuttingDown: () => isShuttingDown() };
 }
+
+test("each Prepare loads the latest handoff and forwards its session request", async () => {
+  let note: CodingSessionHandoff | null = null;
+  let loads = 0;
+  const h = harness(false, undefined, { loadHandoff: async () => { loads++; return note; } });
+  assert.equal(loads, 0);
+  await h.execute(new AbortController().signal);
+  assert.equal(h.preparations[0]!.handoff, null);
+  note = { content: "Next: Notes.", updatedAt: "2026-12-13T15:30:00.000Z" };
+  const request = { goal: "Practice React" };
+  await h.execute(new AbortController().signal, request);
+  assert.equal(loads, 2);
+  assert.equal(h.preparations[1]!.handoff, note);
+  assert.equal(h.preparations[1]!.request, request);
+});
+
+test("handoff load failures prevent preparation instead of becoming an empty note", async () => {
+  const error = new Error("Synthetic storage failure");
+  const h = harness(false, undefined, { loadHandoff: async () => { throw error; } });
+  await assert.rejects(Promise.resolve(h.execute(new AbortController().signal)), value => value === error);
+  assert.equal(h.calls.execute, 0);
+});
+
+test("cancellation during handoff loading reaches preparation before any workspace action", async () => {
+  let finish!: (note: CodingSessionHandoff | null) => void;
+  let actions = 0;
+  const controller = new AbortController();
+  const h = harness(false, undefined, {
+    loadHandoff: () => new Promise(resolve => { finish = resolve; }),
+    prepare: signal => prepareCodingSession({ workspacePath: "/synthetic/project" }, {
+      openWorkspace: async () => { actions++; },
+      readCheckpoint: async () => { actions++; return ""; },
+      readGitStatus: async () => { actions++; return ""; },
+    }, signal),
+  });
+  const pending = h.execute(controller.signal);
+  controller.abort();
+  finish(null);
+  const result = await pending as { status: string };
+  assert.equal(result.status, "cancelled");
+  assert.equal(actions, 0);
+});
 
 test("web entry point binds loopback without executing its workflow at startup", async () => {
   const h = harness();

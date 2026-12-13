@@ -2,15 +2,15 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 33: Add an optional coding-session goal from the Mac browser or iPhone to the shared briefing.
+Mark II, Milestone 34: Save one shared coding-session handoff note and include it in future Mac, iPhone, and voice Prepare briefings.
 
 ## Last completed step
 
-Session goals passed 515 tests, static checks, and live Mac/iPhone checks for submission, refresh, blank goals, voice compatibility, and literal text.
+Persistent handoffs passed 556 tests, static checks, and live checks for sharing, refresh/restart persistence, replacement, and saved-only briefings.
 
 ## Next small step
 
-Review and commit Milestone 33, then choose the next milestone. Goal behavior, limits, and validation results are in the README.
+Review and commit Milestone 34, then choose the next milestone. Persistence behavior, limits, and test results are in the README.
 
 ## Known blockers
 

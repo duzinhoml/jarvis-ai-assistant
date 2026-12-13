@@ -13,6 +13,31 @@ Connect the workflow.
 None.
 `;
 
+test("a null handoff preserves the original briefing exactly", async () => {
+  const config = { workspacePath: "/synthetic/project" };
+  const dependencies = {
+    openWorkspace: async () => {}, readCheckpoint: async () => validCheckpoint,
+    readGitStatus: async () => "# branch.head main\0",
+  };
+  const original = await prepareCodingSession(config, dependencies);
+  const empty = await prepareCodingSession(config, dependencies, undefined, undefined, null);
+  assert.deepEqual(empty, original);
+  assert.ok(empty.briefing?.startsWith("Git branch: main"));
+});
+
+test("saved handoff content stays complete and literal between the goal and Git briefing", async () => {
+  const content = "Completed: <strong>Goals</strong>.\n\nNext: " + "x".repeat(1800);
+  const calls: string[] = [];
+  const result = await prepareCodingSession({ workspacePath: "/synthetic/project" }, {
+    openWorkspace: async () => { calls.push("open"); },
+    readCheckpoint: async () => { calls.push("checkpoint"); return validCheckpoint; },
+    readGitStatus: async () => { calls.push("git"); return "# branch.head main\0"; },
+  }, undefined, { goal: "Practice React" }, { content, updatedAt: "2026-12-13T15:30:00.000Z" });
+  assert.equal(result.status, "completed");
+  assert.ok(result.briefing?.startsWith(`Session goal: Practice React\n\nSaved handoff:\n${content}\n\nGit branch: main`));
+  assert.deepEqual(calls, ["open", "checkpoint", "git"]);
+});
+
 test("an empty session request preserves the original briefing exactly", async () => {
   const dependencies = {
     openWorkspace: async () => {},

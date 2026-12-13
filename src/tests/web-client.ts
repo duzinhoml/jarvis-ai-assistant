@@ -17,22 +17,28 @@ class Element {
   }
 }
 
-function harness() {
-  const elements = new Map(["start-workflow", "cancel-workflow", "workflow-status", "workflow-steps", "workflow-briefing", "session-goal"]
+function harness(deferHandoffStartup = false) {
+  const elements = new Map(["start-workflow", "cancel-workflow", "workflow-status", "workflow-steps", "workflow-briefing", "session-goal",
+    "handoff-content", "save-handoff", "handoff-status", "handoff-updated"]
     .map(id => [id, new Element()]));
   const requests: { url: string; options: RequestInit | undefined;
     resolve: (value: unknown) => void; reject: (error: Error) => void }[] = [];
+  let startupHandoff: (typeof requests)[number] | undefined;
   const timers = new Map<number, () => Promise<void>>();
   const timeouts = new Map<number, () => void>();
   let timerId = 0;
-  runInNewContext(readFileSync(new URL("../web/client.js", import.meta.url), "utf8"), {
+  const { readHandoffNote, loadHandoff } = runInNewContext(readFileSync(new URL("../web/client.js", import.meta.url), "utf8") + "\n({ readHandoffNote, loadHandoff });", {
     document: {
       getElementById: (id: string) => elements.get(id),
       createElement: (tag: string) => { assert.equal(tag, "li"); return new Element(); },
     },
     AbortController,
     fetch: (url: string, options?: RequestInit) => new Promise((resolve, reject) => {
-      requests.push({ url, options, resolve, reject });
+      const request = { url, options, resolve, reject };
+      if (url === "/api/handoff" && !startupHandoff && !options?.method) {
+        startupHandoff = request;
+        if (!deferHandoffStartup) resolve({ ok: true, json: async () => ({ note: null }) });
+      } else requests.push(request);
       options?.signal?.addEventListener("abort", () => reject(new Error("Synthetic timeout")), { once: true });
     }),
     setTimeout: (callback: () => Promise<void>, delay: number) => {
@@ -44,7 +50,8 @@ function harness() {
     clearTimeout: (id: number) => { timers.delete(id); timeouts.delete(id); },
   });
   return {
-    requests, timers, timeouts,
+    requests, timers, timeouts, readHandoffNote, loadHandoff,
+    startupHandoff: () => startupHandoff!,
     element: (id: string) => elements.get(id)!,
     reply(index: number, run: unknown, status = 200) {
       requests[index]!.resolve({ ok: status >= 200 && status < 300, status,
@@ -58,6 +65,135 @@ function harness() {
 }
 async function flush() { for (let i = 0; i < 12; i++) await Promise.resolve(); }
 const running = { id: "synthetic-run", status: "running" };
+
+test("page startup reads workflow and handoff independently without posting actions", async () => {
+  const h = harness(true);
+  assert.equal(h.requests[0]!.url, "/api/run");
+  assert.equal(h.startupHandoff().url, "/api/handoff");
+  assert.equal(h.startupHandoff().options?.method, undefined);
+  h.reply(0, null); await flush();
+  assert.equal(h.element("start-workflow").disabled, false);
+  assert.equal(h.element("save-handoff").disabled, true);
+  h.startupHandoff().reject(new Error("Synthetic handoff unavailable"));
+  await flush();
+  assert.equal(h.element("start-workflow").disabled, false);
+  assert.equal(h.element("save-handoff").disabled, true);
+  assert.equal(h.requests.length, 1);
+});
+
+test("startup handoff can load even when workflow status is unavailable", async () => {
+  const h = harness(true);
+  h.requests[0]!.reject(new Error("Synthetic workflow unavailable"));
+  const note = { content: "Next: Notes.", updatedAt: "2026-12-13T15:30:00.000Z" };
+  h.startupHandoff().resolve({ ok: true, json: async () => ({ note }) });
+  await flush();
+  assert.equal(h.element("start-workflow").disabled, true);
+  assert.equal(h.element("handoff-content").value, note.content);
+  assert.equal(h.element("save-handoff").disabled, false);
+});
+
+test("handoff save sends JSON once and uses the server-confirmed content and timestamp", async () => {
+  const h = harness(); h.reply(0, null); await flush();
+  h.element("handoff-content").disabled = false;
+  h.element("save-handoff").disabled = false;
+  h.element("handoff-content").value = "  Next: Notes.  ";
+  const saving = h.element("save-handoff").click();
+  assert.equal(h.requests[1]!.url, "/api/handoff");
+  assert.equal(h.requests[1]!.options?.method, "POST");
+  assert.deepEqual(JSON.parse(h.requests[1]!.options?.body as string), { content: "Next: Notes." });
+  assert.equal((h.requests[1]!.options?.headers as Record<string, string>)["x-jarvis-request"], "workflow");
+  assert.equal((h.requests[1]!.options?.headers as Record<string, string>)["Content-Type"], "application/json");
+  assert.equal(h.element("handoff-content").disabled, true);
+  await h.element("save-handoff").click();
+  assert.equal(h.requests.length, 2);
+  const note = { content: "Next: Notes.", updatedAt: "2026-12-13T15:30:00.000Z" };
+  h.requests[1]!.resolve({ ok: true, json: async () => ({ note }) });
+  await saving;
+  assert.equal(h.element("handoff-content").value, note.content);
+  assert.equal(h.element("handoff-updated").textContent, `Last saved: ${new Date(note.updatedAt).toLocaleString()}`);
+  assert.equal(h.element("handoff-status").textContent, "Handoff saved. It will be available after refreshing or restarting JARVIS.");
+  assert.equal(h.element("save-handoff").disabled, false);
+});
+
+test("unconfirmed handoff saves preserve the draft and previous timestamp without replay", async () => {
+  for (const failure of ["network", "http", "null", "invalid"] as const) {
+    const h = harness(); h.reply(0, null); await flush();
+    h.element("handoff-content").disabled = false;
+    h.element("save-handoff").disabled = false;
+    h.element("handoff-content").value = "  My draft  ";
+    h.element("handoff-updated").textContent = "Previous timestamp";
+    const saving = h.element("save-handoff").click();
+    if (failure === "network") h.requests[1]!.reject(new Error("Synthetic connection loss"));
+    else h.requests[1]!.resolve({ ok: failure !== "http", json: async () => ({ note: failure === "null" ? null : {} }) });
+    await saving;
+    assert.equal(h.element("handoff-content").value, "  My draft  ");
+    assert.equal(h.element("handoff-updated").textContent, "Previous timestamp");
+    assert.equal(h.element("handoff-status").textContent, "Could not confirm the save. Your draft is still here; the saved note may have changed.");
+    assert.equal(h.element("handoff-content").disabled, false);
+    assert.equal(h.element("save-handoff").disabled, false);
+    assert.equal(h.requests.length, 2);
+  }
+});
+
+test("blank and oversized handoff drafts do not issue save requests", async () => {
+  for (const content of [" \n ", "x".repeat(2001)]) {
+    const h = harness(); h.reply(0, null); await flush();
+    h.element("handoff-content").disabled = false;
+    h.element("save-handoff").disabled = false;
+    h.element("handoff-content").value = content;
+    await h.element("save-handoff").click();
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.element("save-handoff").disabled, false);
+    assert.equal(h.element("handoff-status").textContent, "Write a handoff note between 1 and 2000 characters before saving.");
+  }
+});
+
+test("handoff loading enables the editor only after validating a saved note or null", async () => {
+  for (const note of [null, { content: "Done: Goals.\nNext: Notes.", updatedAt: "2026-12-13T15:30:00.000Z" }]) {
+    const h = harness(); h.reply(0, null); await flush();
+    const pending = h.loadHandoff();
+    assert.equal(h.requests[1]!.url, "/api/handoff");
+    assert.equal(h.element("handoff-content").disabled, true);
+    assert.equal(h.element("save-handoff").disabled, true);
+    h.requests[1]!.resolve({ ok: true, json: async () => ({ note }) });
+    await pending;
+    assert.equal(h.element("handoff-content").value, note?.content ?? "");
+    assert.equal(h.element("handoff-updated").textContent, note ? `Last saved: ${new Date(note.updatedAt).toLocaleString()}` : "");
+    assert.equal(h.element("handoff-content").disabled, false);
+    assert.equal(h.element("save-handoff").disabled, false);
+  }
+});
+
+test("handoff loading failures keep editing disabled without disrupting Prepare", async () => {
+  for (const failure of ["http", "invalid", "network"] as const) {
+    const h = harness(); h.reply(0, null); await flush();
+    const pending = h.loadHandoff();
+    if (failure === "network") h.requests[1]!.reject(new Error("Synthetic connection failure"));
+    else h.requests[1]!.resolve({ ok: failure !== "http", json: async () => failure === "invalid" ? {} : { note: null } });
+    await pending;
+    assert.equal(h.element("handoff-content").disabled, true);
+    assert.equal(h.element("save-handoff").disabled, true);
+    assert.equal(h.element("handoff-status").textContent, "Could not load the saved handoff. Refresh the page to try again.");
+    assert.equal(h.element("start-workflow").disabled, false);
+  }
+});
+
+test("browser handoff reader distinguishes absent notes from valid literal content", () => {
+  const h = harness();
+  assert.equal(h.readHandoffNote({ note: null }), null);
+  const note = { content: "Next: <strong>React</strong>\nKeep this line.", updatedAt: "2026-12-13T15:30:00.000Z" };
+  assert.equal(h.readHandoffNote({ note }), note);
+});
+
+test("browser handoff reader safely rejects malformed note responses", () => {
+  const h = harness();
+  const valid = { content: "Next: Notes.", updatedAt: "2026-12-13T15:30:00.000Z" };
+  for (const note of [undefined, [], 42, {}, { ...valid, content: false }, { ...valid, content: " " },
+    { ...valid, content: "x".repeat(2001) }, { ...valid, updatedAt: 42 },
+    { ...valid, updatedAt: "invalid" }, { ...valid, updatedAt: "2026-12-13T15:30:00Z" }]) {
+    assert.throws(() => h.readHandoffNote({ note }), { message: "The server returned an invalid handoff note." });
+  }
+});
 
 test("browser sends trimmed goal JSON and retains the draft after a connection failure", async () => {
   const h = harness(); h.reply(0, null); await flush();
@@ -159,6 +295,7 @@ test("start conflict synchronizes with an existing run instead of starting again
 test("requests time out without retrying or claiming an action failed to execute", async () => {
   for (const phase of ["status", "start", "cancel"] as const) {
     const h = harness();
+    await flush(); // Allow the independent startup handoff read to finish.
     let action: Promise<void> | undefined;
     if (phase !== "status") {
       h.reply(0, phase === "start" ? null : running); await flush();

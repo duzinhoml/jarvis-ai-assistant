@@ -1,3 +1,4 @@
+import { parseHandoffSaveBody } from "../workflows/handoffValidation.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -28,6 +29,7 @@ function harness() {
       if (name === "node:fs") return { readFileSync: () => "/* synthetic client */" };
       if (name === "./page.js") return { renderWorkflowPage };
       if (name === "../workflows/sessionRequest.js") return { parseCodingSessionBody };
+      if (name === "../workflows/handoffValidation.js") return { parseHandoffSaveBody };
       throw new Error(`Unexpected dependency: ${name}`);
     },
   });

@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { parseCodingSessionBody } from "../workflows/sessionRequest.js";
+import { parseHandoffSaveBody } from "../workflows/handoffValidation.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,7 +14,8 @@ import type { WorkflowResult } from "../workflows/types.js";
 const origin = "http://127.0.0.1:3210";
 const host = "127.0.0.1:3210";
 
-function harness(configuredOrigin = origin, isShuttingDown = () => false, remoteOrigin?: string) {
+function harness(configuredOrigin = origin, isShuttingDown = () => false, remoteOrigin?: string,
+  handoffStore?: ReturnType<typeof import("../workflows/handoffStore.js").createCodingSessionHandoffStore>) {
   let finish!: (result: WorkflowResult) => void;
   let signal: AbortSignal | undefined;
   let calls = 0;
@@ -32,6 +34,7 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false, remote
     module: moduleObject, exports: moduleObject.exports, URL, Buffer,
     require(name: string) {
       if (name === "../workflows/sessionRequest.js") return { parseCodingSessionBody };
+      if (name === "../workflows/handoffValidation.js") return { parseHandoffSaveBody };
       if (name === "./page.js") return { renderWorkflowPage };
       if (name === "node:fs") return {
         readFileSync(file: URL, encoding: string) {
@@ -47,9 +50,10 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false, remote
   const { createWorkflowServer } = moduleObject.exports as {
     createWorkflowServer: typeof import("../web/server.js").createWorkflowServer;
   };
-  createWorkflowServer(manager, configuredOrigin, isShuttingDown, remoteOrigin);
+  createWorkflowServer(manager, configuredOrigin, isShuttingDown, remoteOrigin, handoffStore);
 
-  async function request(method: string, url: string, headers: IncomingHttpHeaders = { host }) {
+  async function request(method: string, url: string, headers: IncomingHttpHeaders = { host },
+    body?: { chunks?: Buffer[]; beforeEnd?: () => void; failure?: "error" | "aborted" }) {
     const response = {
       statusCode: 0,
       headers: {} as Record<string, string>,
@@ -61,7 +65,11 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false, remote
     const incoming = Object.assign(new EventEmitter(), { method, url: url, headers });
     const pending = listener(incoming as unknown as Parameters<RequestListener>[0],
       response as unknown as Parameters<RequestListener>[1]);
-    incoming.emit("end");
+    for (const chunk of body?.chunks ?? []) incoming.emit("data", chunk);
+    body?.beforeEnd?.();
+    if (body?.failure === "error") incoming.emit("error", new Error("Synthetic private read failure"));
+    else if (body?.failure) incoming.emit(body.failure);
+    else incoming.emit("end");
     await pending;
     assert.equal(response.ends, 1, "Every request must send exactly one response");
     const isHtml = response.headers["content-type"] === "text/html; charset=utf-8";
@@ -79,6 +87,116 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false, remote
   return { request, post, manager, calls: () => calls, signal: () => signal,
     finish: (result: WorkflowResult) => finish(result) };
 }
+
+test("handoff POST validates content, waits for save completion, and never starts a workflow", async () => {
+  let resolve!: () => void;
+  let saved = "";
+  const note = { content: "Next: Notes.", updatedAt: "2026-12-13T15:30:00.000Z" };
+  const h = harness(origin, () => false, undefined, {
+    load: async () => null,
+    save: async content => { saved = String(content); await new Promise<void>(accept => { resolve = accept; }); return note; },
+  });
+  let finished = false;
+  const pending = h.request("POST", "/api/handoff", { host, origin, "x-jarvis-request": "workflow" },
+    { chunks: [Buffer.from(JSON.stringify({ content: "  Next: Notes.  " }))] }).then(value => { finished = true; return value; });
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.equal(saved, "Next: Notes.");
+  assert.equal(finished, false);
+  resolve();
+  const response = await pending;
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { note });
+  assert.equal(h.calls(), 0);
+});
+
+test("invalid, oversized, aborted, and failed handoff bodies never save", async () => {
+  let saves = 0;
+  const h = harness(origin, () => false, undefined, {
+    load: async () => null,
+    save: async () => { saves++; throw new Error("Unexpected save"); },
+  });
+  const headers = { host, origin, "x-jarvis-request": "workflow" };
+  for (const body of ["", "{", "{}", '{"content":" "}', "x".repeat(16385),
+    JSON.stringify({ content: "x".repeat(2001) }), JSON.stringify({ content: "Note", updatedAt: "spoofed" })]) {
+    assert.equal((await h.request("POST", "/api/handoff", headers, { chunks: [Buffer.from(body)] })).status, 400);
+  }
+  for (const failure of ["error", "aborted"] as const) {
+    assert.equal((await h.request("POST", "/api/handoff", headers, { failure })).status, 400);
+  }
+  assert.equal(saves, 0);
+});
+
+test("handoff save failures and unavailable storage use distinct fixed responses", async () => {
+  const headers = { host, origin, "x-jarvis-request": "workflow" };
+  assert.equal((await harness().request("POST", "/api/handoff", headers)).status, 503);
+  const h = harness(origin, () => false, undefined, {
+    load: async () => null,
+    save: async () => { throw new Error("Synthetic private write failure"); },
+  });
+  const response = await h.request("POST", "/api/handoff", headers, { chunks: [Buffer.from('{"content":"Next: Notes."}')] });
+  assert.equal(response.status, 500);
+  assert.equal(response.body.error, "The coding-session handoff could not be saved.");
+});
+
+test("handoff saves retain request protections and recheck shutdown after body collection", async () => {
+  let saves = 0;
+  let shuttingDown = false;
+  const h = harness(origin, () => shuttingDown, undefined, {
+    load: async () => null,
+    save: async () => { saves++; throw new Error("Unexpected save"); },
+  });
+  for (const headers of [{ host }, { host, origin },
+    { host, origin: "https://untrusted.example", "x-jarvis-request": "workflow" }]) {
+    assert.equal((await h.request("POST", "/api/handoff", headers)).status, 403);
+  }
+  const response = await h.request("POST", "/api/handoff", { host, origin, "x-jarvis-request": "workflow" }, {
+    chunks: [Buffer.from('{"content":"Next: Notes."}')], beforeEnd: () => { shuttingDown = true; },
+  });
+  assert.equal(response.status, 503);
+  assert.equal(saves, 0);
+});
+
+test("handoff GET returns a saved note or null without starting work", async () => {
+  for (const note of [null, { content: "Next: Save notes.", updatedAt: "2026-12-13T15:30:00.000Z" }]) {
+    let reads = 0;
+    const h = harness(origin, () => false, undefined, {
+      load: async () => { reads++; return note; },
+      save: async () => { throw new Error("Unexpected save"); },
+    });
+    const response = await h.request("GET", "/api/handoff");
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { note });
+    assert.equal(reads, 1);
+    assert.equal(h.calls(), 0);
+  }
+});
+
+test("handoff GET reports unavailable storage and hides load error details", async () => {
+  const unavailable = await harness().request("GET", "/api/handoff");
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.body.error, "Coding-session handoff storage is unavailable.");
+  const h = harness(origin, () => false, undefined, {
+    load: async () => { throw new Error("Synthetic private file error"); },
+    save: async () => { throw new Error("Unexpected save"); },
+  });
+  const failure = await h.request("GET", "/api/handoff");
+  assert.equal(failure.status, 500);
+  assert.equal(failure.body.error, "The saved coding-session handoff could not be loaded.");
+  assert.equal(h.calls(), 0);
+});
+
+test("handoff GET retains host and shutdown protection", async () => {
+  let reads = 0;
+  let shuttingDown = false;
+  const h = harness(origin, () => shuttingDown, undefined, {
+    load: async () => { reads++; return null; },
+    save: async () => { throw new Error("Unexpected save"); },
+  });
+  assert.equal((await h.request("GET", "/api/handoff", { host: "untrusted.example" })).status, 403);
+  shuttingDown = true;
+  assert.equal((await h.request("GET", "/api/handoff")).status, 503);
+  assert.equal(reads, 0);
+});
 
 test("remote origin configuration requires a canonical HTTPS Tailscale address", async () => {
   for (const value of ["http://jarvis.example.ts.net", "https://example.com",
