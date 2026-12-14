@@ -2,15 +2,15 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 34: Save one shared coding-session handoff note and include it in future Mac, iPhone, and voice Prepare briefings.
+Mark II, Milestone 35: Prevent stale Mac or iPhone handoff edits from overwriting a newer saved note.
 
 ## Last completed step
 
-Persistent handoffs passed 556 tests, static checks, and live checks for sharing, refresh/restart persistence, replacement, and saved-only briefings.
+Revision checks passed 572 tests, static checks, and live Mac/iPhone checks for conflict handling, draft preservation, repeated review, and Prepare.
 
 ## Next small step
 
-Review and commit Milestone 34, then choose the next milestone. Persistence behavior, limits, and test results are in the README.
+Review and commit Milestone 35. Next, prove reliable final-score retrieval for the agreed on-demand, draft-only Celtics workflow.
 
 ## Known blockers
 

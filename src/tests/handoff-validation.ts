@@ -1,16 +1,38 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseHandoffContent, parseCodingSessionHandoff, parseCodingSessionHandoffFile, parseHandoffSaveBody } from "../workflows/handoffValidation.js";
+import { parseHandoffContent, parseCodingSessionHandoff, parseCodingSessionHandoffFile, parseHandoffSaveBody, parseHandoffSaveRequest } from "../workflows/handoffValidation.js";
+
+test("save requests require an explicit revision and normalize content", () => {
+  for (const expectedRevision of [null, "a".repeat(64)]) {
+    const source = { content: "  Next: Review.  ", expectedRevision };
+    assert.deepEqual(parseHandoffSaveRequest(source), { content: "Next: Review.", expectedRevision });
+    assert.equal(source.content, "  Next: Review.  ");
+  }
+});
+
+test("save requests reject omitted revisions, unknown properties, and malformed data", () => {
+  for (const input of [null, [], {}, { content: "Next: Review." },
+    { content: "Next: Review.", expectedRevision: undefined },
+    { content: "Next: Review.", expectedRevision: "A".repeat(64) },
+    { content: "Next: Review.", expectedRevision: "short" },
+    { content: "Next: Review.", expectedRevision: null, extra: true },
+    { content: " ", expectedRevision: null }, { content: "x".repeat(2001), expectedRevision: null }]) {
+    assert.equal(parseHandoffSaveRequest(input), null);
+  }
+});
 
 test("handoff save bodies accept only validated content and preserve internal lines", () => {
-  assert.equal(parseHandoffSaveBody(JSON.stringify({ content: "  Done: Goals.\nNext: Notes.  " })),
-    "Done: Goals.\nNext: Notes.");
-  assert.equal(parseHandoffSaveBody(JSON.stringify({ content: "x".repeat(2000) })), "x".repeat(2000));
+  assert.deepEqual(parseHandoffSaveBody(JSON.stringify({ content: "  Done: Goals.\nNext: Notes.  ", expectedRevision: null })),
+    { content: "Done: Goals.\nNext: Notes.", expectedRevision: null });
+  assert.deepEqual(parseHandoffSaveBody(JSON.stringify({ content: "x".repeat(2000), expectedRevision: "a".repeat(64) })),
+    { content: "x".repeat(2000), expectedRevision: "a".repeat(64) });
 });
 
 test("handoff save bodies reject malformed JSON, blank notes, and client-supplied metadata", () => {
   for (const body of ["", "{", "null", "[]", "42", "{}", '{"content":false}', '{"content":" "}',
-    JSON.stringify({ content: "x".repeat(2001) }),
+    JSON.stringify({ content: "x".repeat(2001), expectedRevision: null }),
+    JSON.stringify({ content: "Next: Notes." }),
+    JSON.stringify({ content: "Next: Notes.", expectedRevision: "invalid" }),
     JSON.stringify({ content: "Next: Notes.", updatedAt: "2026-12-13T15:30:00.000Z" })]) {
     assert.equal(parseHandoffSaveBody(body), null);
   }

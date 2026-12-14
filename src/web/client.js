@@ -11,10 +11,17 @@ const saveHandoffButton = document.getElementById("save-handoff");
 const handoffStatusText = document.getElementById("handoff-status");
 const handoffUpdatedText = document.getElementById("handoff-updated");
 
+const handoffConflictPanel = document.getElementById("handoff-conflict");
+const handoffLatestContent = document.getElementById("handoff-latest-content");
+const useLatestHandoffButton = document.getElementById("use-latest-handoff");
+
 let currentRun = null;
 let pollTimer = null;
 let requestVersion = 0;
 let cancellationRequestedId = null;
+
+let loadedHandoffRevision = undefined;
+let conflictingHandoffSnapshot = undefined;
 
 const stopPolling = () => {
   clearTimeout(pollTimer);
@@ -278,7 +285,27 @@ const readHandoffNote = (data) => {
   return note;
 };
 
+const readHandoffSnapshot = (data) => {
+  const note = readHandoffNote(data);
+  const revision = data?.revision;
+
+  if (note === null) {
+    if (revision !== null) {
+      throw new Error("The server returned an invalid handoff revision.");
+    }
+  }
+
+  if (note) {
+    if (typeof revision !== "string" || !revision.match(/^[a-f0-9]{64}$/)) {
+      throw new Error("The server returned an invalid handoff revision.");
+    }
+  }
+
+  return { note, revision };
+};
+
 const loadHandoff = async () => {
+  loadedHandoffRevision = undefined;
   handoffContentInput.disabled = true;
   saveHandoffButton.disabled = true;
   handoffStatusText.textContent = "Loading saved handoff...";
@@ -288,11 +315,15 @@ const loadHandoff = async () => {
     if (!response.ok)
       throw new Error("The saved handoff request was not accepted.");
 
-    const note = readHandoffNote(data);
+    const snapshot = readHandoffSnapshot(data);
+    const note = snapshot.note;
+
     const formattedDate =
       note !== null ? new Date(note.updatedAt).toLocaleString() : "";
     handoffContentInput.value = note ? note.content : "";
     handoffUpdatedText.textContent = note ? `Last saved: ${formattedDate}` : "";
+
+    loadedHandoffRevision = snapshot.revision;
 
     handoffContentInput.disabled = false;
     saveHandoffButton.disabled = false;
@@ -309,6 +340,7 @@ const loadHandoff = async () => {
 
 saveHandoffButton.addEventListener("click", async () => {
   if (saveHandoffButton.disabled === true) return;
+  if (loadedHandoffRevision === undefined) return;
 
   const content = handoffContentInput.value.trim();
   if (!content.length || content.length > 2000) {
@@ -328,13 +360,34 @@ saveHandoffButton.addEventListener("click", async () => {
         "x-jarvis-request": "workflow",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({
+        content,
+        expectedRevision: loadedHandoffRevision,
+      }),
     });
 
-    const note = readHandoffNote(data);
+    if (response.status === 409) {
+      const snapshot = readHandoffSnapshot(data);
+      conflictingHandoffSnapshot = snapshot;
 
-    if (!response.ok || note === null)
-      throw new Error("The handoff save was not confirmed.");
+      handoffLatestContent.textContent =
+        snapshot.note !== null
+          ? snapshot.note.content
+          : "No handoff note is currently saved.";
+
+      handoffConflictPanel.hidden = false;
+      handoffStatusText.textContent =
+        "A newer handoff is saved. Your draft has not been saved or replaced. Review the latest note below.";
+
+      return;
+    }
+
+    if (!response.ok) throw new Error("The handoff save was not confirmed.");
+
+    const snapshot = readHandoffSnapshot(data);
+    const note = snapshot.note;
+
+    if (note === null) throw new Error("The handoff save was not confirmed.");
 
     const formattedDate = new Date(note.updatedAt).toLocaleString();
 
@@ -342,13 +395,38 @@ saveHandoffButton.addEventListener("click", async () => {
     handoffUpdatedText.textContent = `Last saved: ${formattedDate}`;
     handoffStatusText.textContent =
       "Handoff saved. It will be available after refreshing or restarting JARVIS.";
+
+    loadedHandoffRevision = snapshot.revision;
   } catch (error) {
     handoffStatusText.textContent =
       "Could not confirm the save. Your draft is still here; the saved note may have changed.";
   } finally {
     handoffContentInput.disabled = false;
-    saveHandoffButton.disabled = false;
+    saveHandoffButton.disabled = conflictingHandoffSnapshot !== undefined;
   }
+});
+
+useLatestHandoffButton.addEventListener("click", () => {
+  if (conflictingHandoffSnapshot === undefined) return;
+
+  const note = conflictingHandoffSnapshot.note;
+
+  handoffContentInput.value = note !== null ? note.content : "";
+  handoffUpdatedText.textContent =
+    note !== null
+      ? `Last saved: ${new Date(note.updatedAt).toLocaleString()}`
+      : "";
+
+  loadedHandoffRevision = conflictingHandoffSnapshot.revision;
+  conflictingHandoffSnapshot = undefined;
+
+  handoffConflictPanel.hidden = true;
+  handoffLatestContent.textContent = "";
+
+  handoffContentInput.disabled = false;
+  saveHandoffButton.disabled = false;
+  handoffStatusText.textContent =
+    "Latest saved handoff loaded. No new save was made. You can edit it and save when ready.";
 });
 
 refreshRun();

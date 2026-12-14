@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { parseCodingSessionBody } from "../workflows/sessionRequest.js";
 import type { createCodingSessionHandoffStore } from "../workflows/handoffStore.js";
 import { parseHandoffSaveBody } from "../workflows/handoffValidation.js";
+import type { CodingSessionHandoffSaveRequest } from "../workflows/handoffTypes.js";
 
 type CodingSessionHandoffStore = ReturnType<
   typeof createCodingSessionHandoffStore
@@ -230,8 +231,8 @@ export const createWorkflowServer = (
       }
 
       try {
-        const note = await handoffStore.load();
-        sendJson(response, 200, { note });
+        const snapshot = await handoffStore.loadSnapshot();
+        sendJson(response, 200, snapshot);
         return;
       } catch (error) {
         sendJson(response, 500, {
@@ -344,7 +345,7 @@ export const createWorkflowServer = (
         return;
       }
 
-      let parsedBody: string | null;
+      let parsedBody: CodingSessionHandoffSaveRequest | null;
 
       try {
         const body = await readRequestBody(request, 16384);
@@ -353,7 +354,7 @@ export const createWorkflowServer = (
         if (parsedBody === null) {
           sendJson(response, 400, {
             error:
-              "The handoff request must contain only content of between 1 and 2000 characters.",
+              "The handoff request requires content of between 1 and 2000 characters and a valid expected revision.",
           });
           return;
         }
@@ -373,8 +374,10 @@ export const createWorkflowServer = (
       }
 
       try {
-        const note = await handoffStore.save(parsedBody);
-        sendJson(response, 200, { note });
+        const result = await handoffStore.saveIfCurrent(parsedBody);
+        if (result.status === "saved") sendJson(response, 200, result.snapshot);
+        else sendJson(response, 409, result.snapshot);
+
         return;
       } catch (error) {
         sendJson(response, 500, {

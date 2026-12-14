@@ -1,7 +1,9 @@
 import type {
   CodingSessionHandoff,
   CodingSessionHandoffFile,
+  CodingSessionHandoffSaveRequest,
 } from "./handoffTypes.js";
+import { isHandoffRevision } from "./handoffRevision.js";
 
 export const parseHandoffContent = (content: unknown): string | null => {
   if (typeof content !== "string") return null;
@@ -64,29 +66,42 @@ export const parseCodingSessionHandoffFile = (
   return { version: 1, note: parsedNote };
 };
 
-export const parseHandoffSaveBody = (body: string): string | null => {
+export const parseHandoffSaveBody = (
+  body: string,
+): CodingSessionHandoffSaveRequest | null => {
   try {
     const parsedBody: unknown = JSON.parse(body);
-    if (
-      typeof parsedBody !== "object" ||
-      parsedBody === null ||
-      Array.isArray(parsedBody)
-    ) {
-      return null;
-    }
+    const request = parseHandoffSaveRequest(parsedBody);
 
-    if (
-      Object.keys(parsedBody).some((key) => {
-        return key !== "content";
-      })
-    ) {
-      return null;
-    }
-
-    if (!("content" in parsedBody)) return null;
-
-    return parseHandoffContent(parsedBody.content);
+    return request;
   } catch (error) {
     return null;
   }
+};
+
+export const parseHandoffSaveRequest = (
+  input: unknown,
+): CodingSessionHandoffSaveRequest | null => {
+  if (typeof input !== "object" || input === null || Array.isArray(input))
+    return null;
+
+  if (
+    Object.keys(input).some((key) => {
+      return key !== "content" && key !== "expectedRevision";
+    })
+  ) {
+    return null;
+  }
+
+  if (!("content" in input) || !("expectedRevision" in input)) return null;
+
+  const validatedContent = parseHandoffContent(input.content);
+  if (validatedContent === null) return null;
+
+  if (!isHandoffRevision(input.expectedRevision)) return null;
+
+  return {
+    content: validatedContent,
+    expectedRevision: input.expectedRevision,
+  };
 };

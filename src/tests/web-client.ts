@@ -1,3 +1,4 @@
+import { getHandoffRevision } from "../workflows/handoffRevision.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -5,6 +6,7 @@ import { runInNewContext } from "node:vm";
 
 class Element {
   disabled = true;
+  hidden = true;
   value = "";
   textContent = "";
   children: Element[] = [];
@@ -19,7 +21,8 @@ class Element {
 
 function harness(deferHandoffStartup = false) {
   const elements = new Map(["start-workflow", "cancel-workflow", "workflow-status", "workflow-steps", "workflow-briefing", "session-goal",
-    "handoff-content", "save-handoff", "handoff-status", "handoff-updated"]
+    "handoff-content", "save-handoff", "handoff-status", "handoff-updated",
+    "handoff-conflict", "handoff-latest-content", "use-latest-handoff"]
     .map(id => [id, new Element()]));
   const requests: { url: string; options: RequestInit | undefined;
     resolve: (value: unknown) => void; reject: (error: Error) => void }[] = [];
@@ -27,7 +30,7 @@ function harness(deferHandoffStartup = false) {
   const timers = new Map<number, () => Promise<void>>();
   const timeouts = new Map<number, () => void>();
   let timerId = 0;
-  const { readHandoffNote, loadHandoff } = runInNewContext(readFileSync(new URL("../web/client.js", import.meta.url), "utf8") + "\n({ readHandoffNote, loadHandoff });", {
+  const { readHandoffNote, readHandoffSnapshot, loadHandoff, getLoadedRevision } = runInNewContext(readFileSync(new URL("../web/client.js", import.meta.url), "utf8") + "\n({ readHandoffNote, readHandoffSnapshot, loadHandoff, getLoadedRevision: () => loadedHandoffRevision });", {
     document: {
       getElementById: (id: string) => elements.get(id),
       createElement: (tag: string) => { assert.equal(tag, "li"); return new Element(); },
@@ -37,7 +40,7 @@ function harness(deferHandoffStartup = false) {
       const request = { url, options, resolve, reject };
       if (url === "/api/handoff" && !startupHandoff && !options?.method) {
         startupHandoff = request;
-        if (!deferHandoffStartup) resolve({ ok: true, json: async () => ({ note: null }) });
+        if (!deferHandoffStartup) resolve({ ok: true, json: async () => ({ note: null, revision: null }) });
       } else requests.push(request);
       options?.signal?.addEventListener("abort", () => reject(new Error("Synthetic timeout")), { once: true });
     }),
@@ -50,7 +53,7 @@ function harness(deferHandoffStartup = false) {
     clearTimeout: (id: number) => { timers.delete(id); timeouts.delete(id); },
   });
   return {
-    requests, timers, timeouts, readHandoffNote, loadHandoff,
+    requests, timers, timeouts, readHandoffNote, readHandoffSnapshot, loadHandoff, getLoadedRevision,
     startupHandoff: () => startupHandoff!,
     element: (id: string) => elements.get(id)!,
     reply(index: number, run: unknown, status = 200) {
@@ -65,6 +68,93 @@ function harness(deferHandoffStartup = false) {
 }
 async function flush() { for (let i = 0; i < 12; i++) await Promise.resolve(); }
 const running = { id: "synthetic-run", status: "running" };
+
+test("Use latest adopts the reviewed snapshot without saving and supports another conflict", async () => {
+  for (const note of [null, { content: "Latest note", updatedAt: "2026-12-13T15:30:00.000Z" }]) {
+    const h = harness(); h.reply(0, null); await flush();
+    h.element("handoff-content").value = "My stale draft";
+    const saving = h.element("save-handoff").click();
+    const revision = getHandoffRevision(note);
+    h.requests[1]!.resolve({ status: 409, ok: false, json: async () => ({ note, revision }) });
+    await saving;
+    await h.element("use-latest-handoff").click();
+    assert.equal(h.requests.length, 2, "review must not submit a save");
+    assert.equal(h.element("handoff-content").value, note?.content ?? "");
+    assert.equal(h.element("handoff-updated").textContent, note ? `Last saved: ${new Date(note.updatedAt).toLocaleString()}` : "");
+    assert.equal(h.getLoadedRevision(), revision);
+    assert.equal(h.element("handoff-conflict").hidden, true);
+    assert.equal(h.element("handoff-latest-content").textContent, "");
+    assert.equal(h.element("save-handoff").disabled, false);
+    await h.element("use-latest-handoff").click();
+    assert.equal(h.requests.length, 2);
+    h.element("handoff-content").value = "Reviewed draft";
+    const next = h.element("save-handoff").click();
+    assert.deepEqual(JSON.parse(h.requests[2]!.options?.body as string), { content: "Reviewed draft", expectedRevision: revision });
+    const newer = { content: "Another device saved again", updatedAt: "2026-12-13T15:31:00.000Z" };
+    h.requests[2]!.resolve({ status: 409, ok: false, json: async () => ({ note: newer, revision: getHandoffRevision(newer) }) });
+    await next;
+    assert.equal(h.element("handoff-conflict").hidden, false);
+    assert.equal(h.element("handoff-content").value, "Reviewed draft");
+    assert.equal(h.element("handoff-latest-content").textContent, newer.content);
+  }
+});
+
+test("handoff conflicts preserve the draft and revision while showing the latest note literally", async () => {
+  for (const note of [null, { content: "Latest <strong>note</strong>", updatedAt: "2026-12-13T15:30:00.000Z" }]) {
+    const h = harness(); h.reply(0, null); await flush();
+    h.element("handoff-content").value = "  My unsaved draft  ";
+    h.element("handoff-updated").textContent = "Original timestamp";
+    const saving = h.element("save-handoff").click();
+    h.requests[1]!.resolve({ status: 409, ok: false, json: async () => ({ note, revision: getHandoffRevision(note) }) });
+    await saving;
+    assert.equal(h.element("handoff-content").value, "  My unsaved draft  ");
+    assert.equal(h.element("handoff-updated").textContent, "Original timestamp");
+    assert.equal(h.getLoadedRevision(), null);
+    assert.equal(h.element("handoff-conflict").hidden, false);
+    assert.equal(h.element("handoff-latest-content").textContent, note?.content ?? "No handoff note is currently saved.");
+    assert.equal(h.element("handoff-status").textContent, "A newer handoff is saved. Your draft has not been saved or replaced. Review the latest note below.");
+    assert.equal(h.element("handoff-content").disabled, false);
+    assert.equal(h.element("save-handoff").disabled, true);
+    await h.element("save-handoff").click();
+    assert.equal(h.requests.length, 2);
+  }
+});
+
+test("malformed conflict responses preserve the draft without accepting a revision", async () => {
+  const h = harness(); h.reply(0, null); await flush();
+  h.element("handoff-content").value = "My draft";
+  const saving = h.element("save-handoff").click();
+  h.requests[1]!.resolve({ status: 409, ok: false, json: async () => ({ note: null, revision: "invalid" }) });
+  await saving;
+  assert.equal(h.getLoadedRevision(), null);
+  assert.equal(h.element("handoff-content").value, "My draft");
+  assert.equal(h.element("handoff-conflict").hidden, true);
+  assert.match(h.element("handoff-status").textContent, /Could not confirm/);
+});
+
+test("browser snapshot validation accepts a revision matching the note's presence", () => {
+  const h = harness();
+  const empty = h.readHandoffSnapshot({ note: null, revision: null });
+  assert.equal(empty.note, null);
+  assert.equal(empty.revision, null);
+  const note = { content: "Next: Review.", updatedAt: "2026-12-13T15:30:00.000Z" };
+  const snapshot = h.readHandoffSnapshot({ note, revision: "a".repeat(64) });
+  assert.equal(snapshot.note, note);
+  assert.equal(snapshot.revision, "a".repeat(64));
+});
+
+test("browser snapshot validation rejects missing and inconsistent revisions", () => {
+  const h = harness();
+  const note = { content: "Next: Review.", updatedAt: "2026-12-13T15:30:00.000Z" };
+  for (const revision of [undefined, null, 42, "", "A".repeat(64), "a".repeat(63)]) {
+    assert.throws(() => h.readHandoffSnapshot({ note, revision }),
+      { message: "The server returned an invalid handoff revision." });
+  }
+  for (const revision of [undefined, "a".repeat(64)]) {
+    assert.throws(() => h.readHandoffSnapshot({ note: null, revision }),
+      { message: "The server returned an invalid handoff revision." });
+  }
+});
 
 test("page startup reads workflow and handoff independently without posting actions", async () => {
   const h = harness(true);
@@ -85,7 +175,7 @@ test("startup handoff can load even when workflow status is unavailable", async 
   const h = harness(true);
   h.requests[0]!.reject(new Error("Synthetic workflow unavailable"));
   const note = { content: "Next: Notes.", updatedAt: "2026-12-13T15:30:00.000Z" };
-  h.startupHandoff().resolve({ ok: true, json: async () => ({ note }) });
+  h.startupHandoff().resolve({ ok: true, json: async () => ({ note, revision: getHandoffRevision(note) }) });
   await flush();
   assert.equal(h.element("start-workflow").disabled, true);
   assert.equal(h.element("handoff-content").value, note.content);
@@ -100,16 +190,17 @@ test("handoff save sends JSON once and uses the server-confirmed content and tim
   const saving = h.element("save-handoff").click();
   assert.equal(h.requests[1]!.url, "/api/handoff");
   assert.equal(h.requests[1]!.options?.method, "POST");
-  assert.deepEqual(JSON.parse(h.requests[1]!.options?.body as string), { content: "Next: Notes." });
+  assert.deepEqual(JSON.parse(h.requests[1]!.options?.body as string), { content: "Next: Notes.", expectedRevision: null });
   assert.equal((h.requests[1]!.options?.headers as Record<string, string>)["x-jarvis-request"], "workflow");
   assert.equal((h.requests[1]!.options?.headers as Record<string, string>)["Content-Type"], "application/json");
   assert.equal(h.element("handoff-content").disabled, true);
   await h.element("save-handoff").click();
   assert.equal(h.requests.length, 2);
   const note = { content: "Next: Notes.", updatedAt: "2026-12-13T15:30:00.000Z" };
-  h.requests[1]!.resolve({ ok: true, json: async () => ({ note }) });
+  h.requests[1]!.resolve({ ok: true, json: async () => ({ note, revision: getHandoffRevision(note) }) });
   await saving;
   assert.equal(h.element("handoff-content").value, note.content);
+  assert.equal(h.getLoadedRevision(), getHandoffRevision(note));
   assert.equal(h.element("handoff-updated").textContent, `Last saved: ${new Date(note.updatedAt).toLocaleString()}`);
   assert.equal(h.element("handoff-status").textContent, "Handoff saved. It will be available after refreshing or restarting JARVIS.");
   assert.equal(h.element("save-handoff").disabled, false);
@@ -128,6 +219,7 @@ test("unconfirmed handoff saves preserve the draft and previous timestamp withou
     await saving;
     assert.equal(h.element("handoff-content").value, "  My draft  ");
     assert.equal(h.element("handoff-updated").textContent, "Previous timestamp");
+    assert.equal(h.getLoadedRevision(), null);
     assert.equal(h.element("handoff-status").textContent, "Could not confirm the save. Your draft is still here; the saved note may have changed.");
     assert.equal(h.element("handoff-content").disabled, false);
     assert.equal(h.element("save-handoff").disabled, false);
@@ -155,9 +247,11 @@ test("handoff loading enables the editor only after validating a saved note or n
     assert.equal(h.requests[1]!.url, "/api/handoff");
     assert.equal(h.element("handoff-content").disabled, true);
     assert.equal(h.element("save-handoff").disabled, true);
-    h.requests[1]!.resolve({ ok: true, json: async () => ({ note }) });
+    assert.equal(h.getLoadedRevision(), undefined);
+    h.requests[1]!.resolve({ ok: true, json: async () => ({ note, revision: getHandoffRevision(note) }) });
     await pending;
     assert.equal(h.element("handoff-content").value, note?.content ?? "");
+    assert.equal(h.getLoadedRevision(), getHandoffRevision(note));
     assert.equal(h.element("handoff-updated").textContent, note ? `Last saved: ${new Date(note.updatedAt).toLocaleString()}` : "");
     assert.equal(h.element("handoff-content").disabled, false);
     assert.equal(h.element("save-handoff").disabled, false);
@@ -180,7 +274,7 @@ test("handoff loading failures keep editing disabled without disrupting Prepare"
 
 test("browser handoff reader distinguishes absent notes from valid literal content", () => {
   const h = harness();
-  assert.equal(h.readHandoffNote({ note: null }), null);
+  assert.equal(h.readHandoffNote({ note: null, revision: null }), null);
   const note = { content: "Next: <strong>React</strong>\nKeep this line.", updatedAt: "2026-12-13T15:30:00.000Z" };
   assert.equal(h.readHandoffNote({ note }), note);
 });

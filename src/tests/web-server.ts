@@ -1,3 +1,5 @@
+import { getHandoffRevision } from "../workflows/handoffRevision.js";
+import type { CodingSessionHandoffSaveRequest } from "../workflows/handoffTypes.js";
 import { EventEmitter } from "node:events";
 import { parseCodingSessionBody } from "../workflows/sessionRequest.js";
 import { parseHandoffSaveBody } from "../workflows/handoffValidation.js";
@@ -13,9 +15,10 @@ import type { WorkflowResult } from "../workflows/types.js";
 
 const origin = "http://127.0.0.1:3210";
 const host = "127.0.0.1:3210";
+type TestHandoffStore = Pick<ReturnType<typeof import("../workflows/handoffStore.js").createCodingSessionHandoffStore>, "load"> & { save: (content: unknown) => Promise<import("../workflows/handoffTypes.js").CodingSessionHandoff> } & Partial<Pick<ReturnType<typeof import("../workflows/handoffStore.js").createCodingSessionHandoffStore>, "loadSnapshot" | "saveIfCurrent">>;
 
 function harness(configuredOrigin = origin, isShuttingDown = () => false, remoteOrigin?: string,
-  handoffStore?: ReturnType<typeof import("../workflows/handoffStore.js").createCodingSessionHandoffStore>) {
+  handoffStore?: TestHandoffStore) {
   let finish!: (result: WorkflowResult) => void;
   let signal: AbortSignal | undefined;
   let calls = 0;
@@ -50,7 +53,16 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false, remote
   const { createWorkflowServer } = moduleObject.exports as {
     createWorkflowServer: typeof import("../web/server.js").createWorkflowServer;
   };
-  createWorkflowServer(manager, configuredOrigin, isShuttingDown, remoteOrigin, handoffStore);
+  createWorkflowServer(manager, configuredOrigin, isShuttingDown, remoteOrigin, handoffStore ? {
+    ...handoffStore,
+    loadSnapshot: handoffStore.loadSnapshot ?? (async () => {
+      const note = await handoffStore.load(); return { note, revision: getHandoffRevision(note) };
+    }),
+    saveIfCurrent: handoffStore.saveIfCurrent ?? (async input => {
+      const note = await handoffStore.save((input as CodingSessionHandoffSaveRequest).content);
+      return { status: "saved", snapshot: { note, revision: getHandoffRevision(note) } };
+    }),
+  } : undefined);
 
   async function request(method: string, url: string, headers: IncomingHttpHeaders = { host },
     body?: { chunks?: Buffer[]; beforeEnd?: () => void; failure?: "error" | "aborted" }) {
@@ -98,14 +110,36 @@ test("handoff POST validates content, waits for save completion, and never start
   });
   let finished = false;
   const pending = h.request("POST", "/api/handoff", { host, origin, "x-jarvis-request": "workflow" },
-    { chunks: [Buffer.from(JSON.stringify({ content: "  Next: Notes.  " }))] }).then(value => { finished = true; return value; });
+    { chunks: [Buffer.from(JSON.stringify({ content: "  Next: Notes.  ", expectedRevision: null }))] }).then(value => { finished = true; return value; });
   for (let i = 0; i < 20; i++) await Promise.resolve();
   assert.equal(saved, "Next: Notes.");
   assert.equal(finished, false);
   resolve();
   const response = await pending;
   assert.equal(response.status, 200);
-  assert.deepEqual(response.body, { note });
+  assert.deepEqual(response.body, { note, revision: getHandoffRevision(note) });
+  assert.equal(h.calls(), 0);
+});
+
+test("handoff conflicts return HTTP 409 with the latest snapshot and forward the expected revision", async () => {
+  const note = { content: "Newer note", updatedAt: "2026-12-13T15:30:00.000Z" };
+  const snapshot = { note, revision: getHandoffRevision(note) };
+  const stale = "a".repeat(64);
+  let calls = 0;
+  const h = harness(origin, () => false, undefined, {
+    load: async () => note,
+    save: async () => { throw new Error("Unguarded save must not be called"); },
+    saveIfCurrent: async input => {
+      calls++;
+      assert.deepEqual(input, { content: "My draft", expectedRevision: stale });
+      return { status: "conflict", snapshot };
+    },
+  });
+  const response = await h.request("POST", "/api/handoff", { host, origin, "x-jarvis-request": "workflow" },
+    { chunks: [Buffer.from(JSON.stringify({ content: "My draft", expectedRevision: stale }))] });
+  assert.equal(response.status, 409);
+  assert.deepEqual(response.body, snapshot);
+  assert.equal(calls, 1);
   assert.equal(h.calls(), 0);
 });
 
@@ -117,7 +151,9 @@ test("invalid, oversized, aborted, and failed handoff bodies never save", async 
   });
   const headers = { host, origin, "x-jarvis-request": "workflow" };
   for (const body of ["", "{", "{}", '{"content":" "}', "x".repeat(16385),
-    JSON.stringify({ content: "x".repeat(2001) }), JSON.stringify({ content: "Note", updatedAt: "spoofed" })]) {
+    JSON.stringify({ content: "x".repeat(2001), expectedRevision: null }),
+    JSON.stringify({ content: "Note" }), JSON.stringify({ content: "Note", expectedRevision: "bad" }),
+    JSON.stringify({ content: "Note", updatedAt: "spoofed" })]) {
     assert.equal((await h.request("POST", "/api/handoff", headers, { chunks: [Buffer.from(body)] })).status, 400);
   }
   for (const failure of ["error", "aborted"] as const) {
@@ -133,7 +169,7 @@ test("handoff save failures and unavailable storage use distinct fixed responses
     load: async () => null,
     save: async () => { throw new Error("Synthetic private write failure"); },
   });
-  const response = await h.request("POST", "/api/handoff", headers, { chunks: [Buffer.from('{"content":"Next: Notes."}')] });
+  const response = await h.request("POST", "/api/handoff", headers, { chunks: [Buffer.from('{"content":"Next: Notes.","expectedRevision":null}')] });
   assert.equal(response.status, 500);
   assert.equal(response.body.error, "The coding-session handoff could not be saved.");
 });
@@ -150,7 +186,7 @@ test("handoff saves retain request protections and recheck shutdown after body c
     assert.equal((await h.request("POST", "/api/handoff", headers)).status, 403);
   }
   const response = await h.request("POST", "/api/handoff", { host, origin, "x-jarvis-request": "workflow" }, {
-    chunks: [Buffer.from('{"content":"Next: Notes."}')], beforeEnd: () => { shuttingDown = true; },
+    chunks: [Buffer.from('{"content":"Next: Notes.","expectedRevision":null}')], beforeEnd: () => { shuttingDown = true; },
   });
   assert.equal(response.status, 503);
   assert.equal(saves, 0);
@@ -165,7 +201,7 @@ test("handoff GET returns a saved note or null without starting work", async () 
     });
     const response = await h.request("GET", "/api/handoff");
     assert.equal(response.status, 200);
-    assert.deepEqual(response.body, { note });
+    assert.deepEqual(response.body, { note, revision: getHandoffRevision(note) });
     assert.equal(reads, 1);
     assert.equal(h.calls(), 0);
   }

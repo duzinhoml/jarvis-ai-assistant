@@ -1,9 +1,14 @@
+import { getHandoffRevision } from "./handoffRevision.js";
 import {
   loadCodingSessionHandoffFile,
   saveCodingSessionHandoffFile,
 } from "./handoffStorage.js";
-import type { CodingSessionHandoff } from "./handoffTypes.js";
-import { parseHandoffContent } from "./handoffValidation.js";
+import type {
+  CodingSessionHandoff,
+  CodingSessionHandoffSaveResult,
+  CodingSessionHandoffSnapshot,
+} from "./handoffTypes.js";
+import { parseHandoffSaveRequest } from "./handoffValidation.js";
 
 export const createCodingSessionHandoffStore = (filePath: string) => {
   let saveQueue: Promise<void> = Promise.resolve();
@@ -14,24 +19,44 @@ export const createCodingSessionHandoffStore = (filePath: string) => {
     return handoffFile.note;
   };
 
-  const save = async (content: unknown): Promise<CodingSessionHandoff> => {
-    const parsedContent = parseHandoffContent(content);
-    if (!parsedContent) {
+  const loadSnapshot = async (): Promise<CodingSessionHandoffSnapshot> => {
+    const note = await load();
+    return { note, revision: getHandoffRevision(note) };
+  };
+
+  const saveIfCurrent = async (
+    input: unknown,
+  ): Promise<CodingSessionHandoffSaveResult> => {
+    const validatedInput = parseHandoffSaveRequest(input);
+    if (!validatedInput) {
       throw new Error(
-        "The handoff note must contain between 1 and 2000 characters.",
+        "A valid handoff note and expected revision are required.",
       );
     }
 
-    const operation = saveQueue.then(async () => {
-      const note = {
-        content: parsedContent,
-        updatedAt: new Date().toISOString(),
-      };
+    const operation = saveQueue.then(
+      async (): Promise<CodingSessionHandoffSaveResult> => {
+        const file = await loadCodingSessionHandoffFile(filePath);
+        const snapshot = {
+          note: file.note,
+          revision: getHandoffRevision(file.note),
+        };
 
-      await saveCodingSessionHandoffFile(filePath, { version: 1, note });
+        if (snapshot.revision !== validatedInput.expectedRevision) {
+          return { status: "conflict", snapshot };
+        }
 
-      return note;
-    });
+        const note = {
+          content: validatedInput.content,
+          updatedAt: new Date().toISOString(),
+        };
+
+        await saveCodingSessionHandoffFile(filePath, { version: 1, note });
+        const updatedSnapshot = { note, revision: getHandoffRevision(note) };
+
+        return { status: "saved", snapshot: updatedSnapshot };
+      },
+    );
 
     saveQueue = operation.then(
       () => {
@@ -45,5 +70,5 @@ export const createCodingSessionHandoffStore = (filePath: string) => {
     return operation;
   };
 
-  return { load, save };
+  return { load, loadSnapshot, saveIfCurrent };
 };

@@ -68,6 +68,12 @@ export const renderWorkflowPage = (): string => {
         <button id="save-handoff" type="button" disabled>Save handoff note</button>
         <p id="handoff-status" role="status" aria-live="polite" aria-atomic="true">Loading saved handoff…</p>
         <p id="handoff-updated" class="note"></p>
+        <div id="handoff-conflict" hidden>
+          <h3>Latest saved handoff</h3>
+          <pre id="handoff-latest-content"></pre>
+          <p class="note">Your draft is still in the editor. Copy anything you want to keep before choosing Use latest saved note; that replaces your draft without saving.</p>
+          <button id="use-latest-handoff" type="button">Use latest saved note</button>
+        </div>
       </section>
       <section aria-labelledby="steps-heading">
         <h2 id="steps-heading">Step outcomes</h2>
