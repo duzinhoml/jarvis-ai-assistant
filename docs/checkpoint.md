@@ -2,16 +2,16 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 35: Prevent stale Mac or iPhone handoff edits from overwriting a newer saved note.
+Mark II, Milestone 36: On-demand Celtics final-score drafts with verified source data, persistent deduplication, and Mac/iPhone review.
 
 ## Last completed step
 
-Revision checks passed 572 tests, static checks, and live Mac/iPhone checks for conflict handling, draft preservation, repeated review, and Prepare.
+691 tests and static checks passed, plus live drafts, deduplication, restart recovery, phone review, voice interruption, and failure messaging.
 
 ## Next small step
 
-Review and commit Milestone 35. Next, prove reliable final-score retrieval for the agreed on-demand, draft-only Celtics workflow.
+Review and commit Milestone 36; choose the next workflow increment before starting new implementation.
 
 ## Known blockers
 
-No new blocker. Milestone 32 had one unexplained forced shutdown; three retests passed. Keep its diagnostics and investigate if it recurs.
+No new blocker. Browser cancellation raced completion; automated coverage passes. Keep monitoring the earlier isolated launcher forced shutdown.

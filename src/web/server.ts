@@ -15,12 +15,19 @@ import { parseCodingSessionBody } from "../workflows/sessionRequest.js";
 import type { createCodingSessionHandoffStore } from "../workflows/handoffStore.js";
 import { parseHandoffSaveBody } from "../workflows/handoffValidation.js";
 import type { CodingSessionHandoffSaveRequest } from "../workflows/handoffTypes.js";
+import type { createCelticsDraftRunManager } from "../celtics/runManager.js";
+import type { createCelticsDraftService } from "../celtics/service.js";
 
 type CodingSessionHandoffStore = ReturnType<
   typeof createCodingSessionHandoffStore
 >;
 
 type WorkflowRunManager = ReturnType<typeof createWorkflowRunManager>;
+
+type CelticsServerDependencies = {
+  manager: ReturnType<typeof createCelticsDraftRunManager>;
+  service: ReturnType<typeof createCelticsDraftService>;
+};
 
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -107,6 +114,7 @@ export const createWorkflowServer = (
   isShuttingDown: () => boolean = () => false,
   remoteOrigin?: string,
   handoffStore?: CodingSessionHandoffStore,
+  celtics?: CelticsServerDependencies,
 ) => {
   const originUrl = new URL(expectedOrigin);
 
@@ -240,6 +248,161 @@ export const createWorkflowServer = (
         });
         return;
       }
+    }
+
+    if (request.method === "GET" && request.url === "/api/celtics/run") {
+      if (!celtics) {
+        sendJson(response, 503, {
+          error: "The Celtics draft service is unavailable.",
+        });
+        return;
+      }
+
+      sendJson(response, 200, {
+        run: celtics.manager.getCurrentRun() ?? null,
+      });
+
+      return;
+    }
+
+    const runId = request.url?.match(/^\/api\/celtics\/run\/([^/]+)$/)?.[1];
+
+    if (request.method === "GET" && runId !== undefined) {
+      if (!celtics) {
+        sendJson(response, 503, {
+          error: "The Celtics draft service is unavailable.",
+        });
+        return;
+      }
+
+      if (!uuidPattern.test(runId)) {
+        sendJson(response, 400, { error: "The Celtics run ID is invalid." });
+        return;
+      }
+      const run = celtics.manager.getRun(runId);
+
+      if (run !== undefined) {
+        sendJson(response, 200, { run });
+        return;
+      } else {
+        sendJson(response, 404, {
+          error: "The requested Celtics draft run is unavailable.",
+        });
+        return;
+      }
+    }
+
+    if (request.method === "GET" && request.url === "/api/celtics/drafts") {
+      if (!celtics) {
+        sendJson(response, 503, {
+          error: "The Celtics draft service is unavailable.",
+        });
+        return;
+      }
+
+      try {
+        const drafts = await celtics.service.list();
+        sendJson(response, 200, { drafts });
+        return;
+      } catch (error) {
+        sendJson(response, 500, {
+          error: "The saved Celtics drafts could not be loaded.",
+        });
+        return;
+      }
+    }
+
+    const draftId = request.url?.match(
+      /^\/api\/celtics\/drafts\/([^/]+)$/,
+    )?.[1];
+
+    if (request.method === "GET" && draftId !== undefined) {
+      if (!celtics) {
+        sendJson(response, 503, {
+          error: "The Celtics draft service is unavailable.",
+        });
+        return;
+      }
+
+      if (!draftId?.match(/^espn-[0-9]+$/)) {
+        sendJson(response, 400, { error: "The Celtics draft ID is invalid." });
+        return;
+      }
+
+      try {
+        const draft = await celtics.service.getById(draftId);
+        if (draft !== undefined) sendJson(response, 200, { draft });
+        else {
+          sendJson(response, 404, {
+            error: "The requested Celtics draft is unavailable.",
+          });
+        }
+
+        return;
+      } catch (error) {
+        sendJson(response, 500, {
+          error: "The saved Celtics draft could not be loaded.",
+        });
+        return;
+      }
+    }
+
+    if (request.method === "POST" && request.url === "/api/celtics/run") {
+      if (!celtics) {
+        sendJson(response, 503, {
+          error: "The Celtics draft service is unavailable.",
+        });
+        return;
+      }
+
+      const requestedId = request.headers["x-jarvis-run-id"];
+      if (typeof requestedId !== "string" || !uuidPattern.test(requestedId)) {
+        sendJson(response, 400, { error: "The Celtics run ID is invalid." });
+        return;
+      }
+
+      const run = celtics.manager.startRun(requestedId);
+      if (run === undefined) {
+        sendJson(response, 409, {
+          error: "A Celtics draft request is already running.",
+        });
+        return;
+      }
+
+      sendJson(response, 202, { run });
+      return;
+    }
+
+    const celticsCancelId = request.url?.match(
+      /^\/api\/celtics\/run\/([^/]+)\/cancel$/,
+    )?.[1];
+
+    if (request.method === "POST" && celticsCancelId !== undefined) {
+      if (!celtics) {
+        sendJson(response, 503, {
+          error: "The Celtics draft service is unavailable.",
+        });
+        return;
+      }
+
+      if (!uuidPattern.test(celticsCancelId)) {
+        sendJson(response, 400, { error: "The Celtics run ID is invalid." });
+        return;
+      }
+
+      if (!celtics.manager.cancelRun(celticsCancelId)) {
+        sendJson(response, 409, {
+          error: "No matching Celtics draft request is running.",
+        });
+        return;
+      }
+
+      sendJson(response, 202, {
+        run: celtics.manager.getRun(celticsCancelId),
+        message:
+          "Cancellation requested. Waiting for the Celtics draft request to stop.",
+      });
+      return;
     }
 
     const lookupRunId = request.url?.match(

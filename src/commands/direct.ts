@@ -26,6 +26,8 @@ const directCommands = new Map<string, LocalCommand>([
   ["open study music", "OPEN_STUDY_MUSIC"],
   ["play study music", "OPEN_STUDY_MUSIC"],
   ["prepare my coding session", "PREPARE_CODING_SESSION"],
+  ["draft a celtics final score post", "DRAFT_CELTICS_FINAL_SCORE"],
+  ["draft a celtics final-score post", "DRAFT_CELTICS_FINAL_SCORE"],
 ]);
 
 export const matchDirectCommand = (input: string): LocalCommand | null => {

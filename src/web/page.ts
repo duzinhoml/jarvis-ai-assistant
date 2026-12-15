@@ -34,6 +34,12 @@ export const renderWorkflowPage = (): string => {
       pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 0; }
       li { overflow-wrap: anywhere; }
       .note { font-size: .9rem; }
+      #start-celtics { background: #a4e4bd; color: #102a1b; border-color: #a4e4bd; }
+      #celtics-status { min-height: 3.2em; }
+      #celtics-scorecard { display: block; width: 100%; max-width: 540px; height: auto;
+        margin: 20px auto; border-radius: 8px; }
+      a { color: #97dcf0; overflow-wrap: anywhere; }
+      a:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
       @media (max-width: 480px) {
         main { padding: 24px 16px; }
         section { padding: 16px; }
@@ -86,6 +92,27 @@ export const renderWorkflowPage = (): string => {
         <pre id="workflow-briefing"></pre>
       </section>
       <p class="note">This page shows the latest run. The service retains up to 20 runs in memory. Restarting the server clears them.</p>
+      <section aria-labelledby="celtics-heading">
+        <h2 id="celtics-heading">Celtics final-score draft</h2>
+        <p>Prepare a scorecard and caption for the most recent completed Celtics game within the past 30 days, checked against ESPN.</p>
+        <p class="note">Draft only. Nothing is published to Instagram. Saved drafts remain available after a restart.</p>
+        <div class="controls">
+          <button id="start-celtics" type="button" disabled>Draft Celtics final-score post</button>
+          <button id="cancel-celtics" type="button" disabled>Cancel Celtics request</button>
+        </div>
+        <p id="celtics-status" role="status" aria-live="polite" aria-atomic="true">Celtics draft controls are not connected yet.</p>
+        <div id="celtics-result" hidden>
+          <h3 id="celtics-result-heading">Final-score draft</h3>
+          <img id="celtics-scorecard" alt="Celtics final-score card">
+          <h3>Caption</h3>
+          <pre id="celtics-caption"></pre>
+          <p><a id="celtics-source" target="_blank" rel="noopener noreferrer">View game on ESPN</a></p>
+          <p id="celtics-verified" class="note"></p>
+        </div>
+        <h3>Saved drafts</h3>
+        <p id="celtics-saved-status" class="note">Saved drafts are not loaded yet.</p>
+        <ul id="celtics-saved-drafts"></ul>
+      </section>
     </main>
   </body>
 </html>`;

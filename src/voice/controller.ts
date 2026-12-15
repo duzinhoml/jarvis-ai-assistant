@@ -51,6 +51,8 @@ import {
 import { performance } from "node:perf_hooks";
 import { requestCodingSession } from "../workflows/index.js";
 import { buildWorkflowResponse } from "./workflowResponse.js";
+import { requestCelticsDraft } from "../celtics/client.js";
+import { buildCelticsDraftResponse } from "./celticsResponse.js";
 
 export const startVoiceController = async (): Promise<void> => {
   // Loading Conversation History
@@ -934,6 +936,55 @@ export const startVoiceController = async (): Promise<void> => {
 
           const speechCompleted = await speak(
             workflowResponse,
+            reportFirstPlaybackRequested,
+          );
+
+          if (
+            !speechCompleted ||
+            commandSessionId !== sessionId ||
+            isShuttingDown ||
+            requestController.signal.aborted
+          ) {
+            return;
+          }
+
+          lastCommand = null;
+          memorySubjectRequest = undefined;
+
+          return;
+        }
+
+        if (classification.command === "DRAFT_CELTICS_FINAL_SCORE") {
+          const celticsOutcome = await requestCelticsDraft(
+            requestController.signal,
+          );
+
+          if (
+            commandSessionId !== sessionId ||
+            isShuttingDown ||
+            requestController.signal.aborted ||
+            celticsOutcome.status === "cancelled"
+          ) {
+            return;
+          }
+
+          const celticsResponse = buildCelticsDraftResponse(celticsOutcome);
+          if (celticsResponse === undefined) return;
+
+          console.log("[celtics-client]", {
+            requestId: commandSessionId,
+            status: celticsOutcome.status,
+            runId:
+              celticsOutcome.status === "finished"
+                ? celticsOutcome.run.id
+                : undefined,
+          });
+          state = "SPEAKING";
+          console.log("JARVIS is speaking...");
+          console.log(`J.A.R.V.I.S.: ${celticsResponse}`);
+
+          const speechCompleted = await speak(
+            celticsResponse,
             reportFirstPlaybackRequested,
           );
 

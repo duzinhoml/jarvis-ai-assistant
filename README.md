@@ -29,6 +29,7 @@ The long-term goal is to develop an increasingly autonomous assistant with conte
 - **Intent Classification:** Route exact common commands and eligible explanation, teaching, and general-question requests locally before using OpenAI with Ollama fallback for other wording, retaining validation and limited previous-command context.
 - **macOS Integration:** Open Safari, Chrome, Visual Studio Code, and Finder. Retrieve the current time, date, and battery status.
 - **Coding-Session Workflow:** Say “Jarvis, prepare my coding session” to request the JARVIS workspace in VS Code and hear a bounded briefing from `docs/checkpoint.md`, with step outcomes and cancellation.
+- **Celtics Draft Workflow:** Request a verified final-score draft by voice or browser, then review its original SVG scorecard, factual caption, and ESPN source on Mac or private iPhone access. No publishing.
 - **Music Commands:** Open a configured study playlist in Chrome and pause or resume Apple Music when explicitly named.
 - **Conversation History:** Save completed conversational exchanges locally and restore recent context across restarts, with session-only mode and an explicit history-clearing command.
 - **Explicit Long-Term Memory:** Remember, update, recall, list, and forget named facts in a separate local memory file, with validated commands and serialized updates.
@@ -232,6 +233,22 @@ swift native/audio/main.swift --test-streaming-buffer
 swift native/audio/main.swift --test-converter
 swift native/audio/main.swift --test-playback
 ```
+
+### Draft a Celtics Final-Score Post (Milestone 36)
+
+With the normal `npm start` setup running, say **“Jarvis, draft a Celtics final-score post”**, or use **Draft Celtics final-score post** on the workflow page. Review the scorecard, caption, and ESPN link there. The Mac must remain awake and the service running; existing private Tailscale phone access uses the same page. Opening the page or a saved draft does not start verification.
+
+The workflow selects the latest completed Celtics game within a rolling 30-day lookback and compares ESPN's team schedule with its dated scoreboard. Game ID, start time, home/away teams, final status, and scores must agree. This checks consistency within ESPN, not independent-source corroboration. Source errors, malformed or conflicting data, and missing recent games produce no new draft. The public ESPN endpoints are undocumented and may change; there is no model-generated score fallback.
+
+Each draft contains a deterministic original SVG scorecard, factual caption, source URL, and verification timestamp. Saved drafts live in `data/celtics-final-score-drafts.json`, covered by `data/` in Git ignore. Serialized saves deduplicate by provider and game ID across refreshes and restarts. Matching repeats return the original draft without changing its timestamp. Changed source details preserve the old draft and report a conflict. Saved previews show their original verification time and are not a fresh check. Stored content is validated against the current version-1 caption/SVG builders; future template changes need compatible loading or a migration.
+
+The browser displays captions as text and SVGs as images. Saved entries are available after refresh or restart. The shared service permits one active Celtics run, retains up to 20 run snapshots in memory, and has separate state from the coding-session workflow. Celtics endpoints are GET/POST `/api/celtics/run`, GET `/api/celtics/run/:id`, POST `/api/celtics/run/:id/cancel`, GET `/api/celtics/drafts`, and GET `/api/celtics/drafts/:id`. Existing Host/Origin, workflow-marker, and shutdown protections apply. Start requests carry a UUID in `x-jarvis-run-id`; reusing a retained ID returns that run. Durable game deduplication remains in effect after run history is lost.
+
+The voice client uses the same service, recovers a lost start acknowledgement by reading its own ID without repeating the POST, and polls at 500 ms intervals. HTTP exchanges have five-second timeouts; the polling deadline is 30 seconds, with an in-flight exchange and cancellation acknowledgement potentially extending total wait. Interruption requests cancellation of the owned run and suppresses obsolete speech. Cancellation cannot undo a draft already saved. A late browser cancellation returns 409 when the run has already finished. An uncertain client result asks the user to check the page and saved drafts before retrying. `[celtics-client]` reports voice-client status; `[celtics-draft-failure]` reports fixed error categories and cancellation state without raw errors.
+
+User-run checks passed browser creation/deduplication, saved-draft recovery after restart, Mac/iPhone review, coding-session coexistence, voice drafting, interruption/recovery, and service-unavailable messaging. Disconnect testing failed safely and recovered without restarting once DNS returned; a separate Node probe also reported `ENOTFOUND` during the recovery delay. The browser cancellation attempt returned 409 after completion, so it did not prove accepted cancellation live; automated tests cover that path. This milestone has no watcher, scheduling, notifications, cloud execution, or Instagram publishing.
+
+Final milestone checks passed all 691 automated tests, TypeScript checking, browser JavaScript syntax checking, and Git whitespace checks.
 
 ### Prepare a Coding Session
 

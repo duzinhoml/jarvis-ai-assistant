@@ -11,6 +11,7 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   enabled?: boolean; sendError?: Error; deferListen?: boolean;
   loadHandoff?: () => Promise<CodingSessionHandoff | null>;
   prepare?: (signal: AbortSignal) => unknown;
+  celticsActive?: boolean;
 } = {}) {
   const signals = new Map<string, () => void>();
   const events = new Map<string, () => void>();
@@ -18,6 +19,8 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   const logs: string[] = [];
   const errors: string[] = [];
   const cancelled: string[] = [];
+  const celticsCancelled: string[] = [];
+  let celticsExecutions = 0;
   const notifications: unknown[] = [];
   let onListening!: () => void;
   const calls = { close: 0, forceClose: 0, execute: 0 };
@@ -34,6 +37,11 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   const config = {};
   const dependencies = {};
   const handoffStore = { load: ipc.loadHandoff ?? (async () => null), save: async () => { throw new Error("Unexpected save"); } };
+  const celticsService = { run: async () => { celticsExecutions++; throw new Error("Unexpected Celtics execution"); } };
+  const celticsManager = {
+    getCurrentRun: () => ipc.celticsActive ? { id: "synthetic-celtics-run", status: "running" } : undefined,
+    cancelRun: (id: string) => { celticsCancelled.push(id); return true; },
+  };
   const server = {
     on: (event: string, callback: () => void) => events.set(event, callback),
     listen(port: number, hostname: string, callback: () => void) {
@@ -52,13 +60,23 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   };
   const imports: Record<string, unknown> = {
     "./runManager.js": { createWorkflowRunManager(callback: typeof execute) { execute = callback; return manager; } },
-    "./server.js": { createWorkflowServer(value: unknown, origin: string, closing: () => boolean, configuredRemote?: string, store?: unknown) {
+    "./server.js": { createWorkflowServer(value: unknown, origin: string, closing: () => boolean, configuredRemote?: string, store?: unknown,
+      celtics?: { manager: unknown; service: unknown }) {
       assert.equal(store, handoffStore);
+      assert.equal(celtics?.manager, celticsManager);
+      assert.equal(celtics?.service, celticsService);
       assert.equal(configuredRemote, remoteOrigin);
       isShuttingDown = closing;
       assert.equal(value, manager); assert.equal(origin, "http://127.0.0.1:3210"); return server;
     } },
     "../workflows/config.js": { codingSessionHandoffPath: "/synthetic/handoff.json" },
+    "../celtics/config.js": { celticsDraftFilePath: "/synthetic/celtics-drafts.json" },
+    "../celtics/service.js": { createCelticsDraftService(path: string) {
+      assert.equal(path, "/synthetic/celtics-drafts.json"); return celticsService;
+    } },
+    "../celtics/runManager.js": { createCelticsDraftRunManager(execute: unknown) {
+      assert.equal(execute, celticsService.run); return celticsManager;
+    } },
     "../workflows/handoffStore.js": { createCodingSessionHandoffStore(path: string) {
       assert.equal(path, "/synthetic/handoff.json"); return handoffStore;
     } },
@@ -86,9 +104,26 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   return { signals, events, timers, logs, errors, cancelled, calls, processMock, notifications,
     listenReady: () => onListening(),
     closeComplete: () => onClosed(), execute: (signal: AbortSignal, request?: CodingSessionRequest) => execute(signal, request),
-    preparations,
+    preparations, celticsCancelled, celticsExecutions: () => celticsExecutions,
     isShuttingDown: () => isShuttingDown() };
 }
+
+test("web startup wires Celtics dependencies without executing a draft request", () => {
+  const h = harness();
+  assert.equal(h.celticsExecutions(), 0);
+  assert.deepEqual(h.celticsCancelled, []);
+});
+
+test("shutdown cancels the Celtics manager's own run independently of coding-session work", () => {
+  for (const codingActive of [false, true]) {
+    const h = harness(codingActive, undefined, { celticsActive: true });
+    h.signals.get("SIGTERM")!();
+    h.signals.get("SIGINT")!();
+    assert.deepEqual(h.celticsCancelled, ["synthetic-celtics-run"]);
+    assert.deepEqual(h.cancelled, codingActive ? ["synthetic-run"] : []);
+    assert.equal(h.celticsExecutions(), 0);
+  }
+});
 
 test("each Prepare loads the latest handoff and forwards its session request", async () => {
   let note: CodingSessionHandoff | null = null;

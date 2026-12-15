@@ -12,13 +12,17 @@ import { transformSync } from "esbuild";
 import { createWorkflowRunManager } from "../web/runManager.js";
 import { renderWorkflowPage } from "../web/page.js";
 import type { WorkflowResult } from "../workflows/types.js";
+import { createCelticsDraftRunManager } from "../celtics/runManager.js";
+import type { CelticsDraftWorkflowOutcome } from "../celtics/types.js";
+import { buildCelticsFinalScoreDraft } from "../celtics/draft.js";
 
 const origin = "http://127.0.0.1:3210";
 const host = "127.0.0.1:3210";
 type TestHandoffStore = Pick<ReturnType<typeof import("../workflows/handoffStore.js").createCodingSessionHandoffStore>, "load"> & { save: (content: unknown) => Promise<import("../workflows/handoffTypes.js").CodingSessionHandoff> } & Partial<Pick<ReturnType<typeof import("../workflows/handoffStore.js").createCodingSessionHandoffStore>, "loadSnapshot" | "saveIfCurrent">>;
 
 function harness(configuredOrigin = origin, isShuttingDown = () => false, remoteOrigin?: string,
-  handoffStore?: TestHandoffStore) {
+  handoffStore?: TestHandoffStore,
+  celtics?: Parameters<typeof import("../web/server.js").createWorkflowServer>[5]) {
   let finish!: (result: WorkflowResult) => void;
   let signal: AbortSignal | undefined;
   let calls = 0;
@@ -62,7 +66,7 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false, remote
       const note = await handoffStore.save((input as CodingSessionHandoffSaveRequest).content);
       return { status: "saved", snapshot: { note, revision: getHandoffRevision(note) } };
     }),
-  } : undefined);
+  } : undefined, celtics);
 
   async function request(method: string, url: string, headers: IncomingHttpHeaders = { host },
     body?: { chunks?: Buffer[]; beforeEnd?: () => void; failure?: "error" | "aborted" }) {
@@ -99,6 +103,223 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false, remote
   return { request, post, manager, calls: () => calls, signal: () => signal,
     finish: (result: WorkflowResult) => finish(result) };
 }
+
+test("Celtics saved-draft reads return stored content without executing either workflow", async () => {
+  const draft = buildCelticsFinalScoreDraft({
+    provider: "espn", gameId: "123", status: "final", startsAt: "2026-12-13T20:00:00.000Z",
+    homeTeam: { id: "17", displayName: "Brooklyn Nets", abbreviation: "BKN", score: 105 },
+    awayTeam: { id: "2", displayName: "Boston Celtics", abbreviation: "BOS", score: 115 },
+    sourceUrl: "https://www.espn.com/nba/game/_/gameId/123", verifiedAt: "2026-12-14T12:00:00.000Z",
+  }, "2026-12-14T12:01:00.000Z")!;
+  let executions = 0;
+  let reads = 0;
+  const execute = async (): Promise<CelticsDraftWorkflowOutcome> => { executions++; throw new Error("Unexpected execution"); };
+  const manager = createCelticsDraftRunManager(execute);
+  const service = {
+    run: execute,
+    list: async () => { reads++; return [draft]; },
+    getById: async (id: string) => { reads++; return id === draft.id ? draft : undefined; },
+  };
+  const h = harness(origin, () => false, undefined, undefined, { manager, service });
+  const listed = await h.request("GET", "/api/celtics/drafts");
+  assert.equal(listed.status, 200);
+  assert.deepEqual(listed.body, { drafts: [draft] });
+  const found = await h.request("GET", `/api/celtics/drafts/${draft.id}`);
+  assert.equal(found.status, 200);
+  assert.deepEqual(found.body, { draft });
+  const missing = await h.request("GET", "/api/celtics/drafts/espn-456");
+  assert.equal(missing.status, 404);
+  assert.deepEqual(missing.body, { error: "The requested Celtics draft is unavailable." });
+  assert.equal(reads, 3);
+  assert.equal(executions, 0);
+  assert.equal(h.calls(), 0);
+});
+
+test("Celtics saved-draft reads handle empty storage and reject malformed IDs before lookup", async () => {
+  let lookups = 0;
+  const manager = createCelticsDraftRunManager(async () => { throw new Error("Unexpected execution"); });
+  const service = {
+    run: async () => { throw new Error("Unexpected execution"); },
+    list: async () => [],
+    getById: async () => { lookups++; return undefined; },
+  };
+  const h = harness(origin, () => false, undefined, undefined, { manager, service });
+  const empty = await h.request("GET", "/api/celtics/drafts");
+  assert.equal(empty.status, 200);
+  assert.deepEqual(empty.body, { drafts: [] });
+  for (const id of ["123", "espn-", "espn-12x", "other-123", "espn-%31", "12345678-1234-4234-8234-123456789abc"]) {
+    const response = await h.request("GET", `/api/celtics/drafts/${id}`);
+    assert.equal(response.status, 400);
+    assert.deepEqual(response.body, { error: "The Celtics draft ID is invalid." });
+  }
+  assert.equal(lookups, 0);
+});
+
+test("Celtics saved-draft reads hide storage errors and retain availability and host protections", async () => {
+  let reads = 0;
+  const manager = createCelticsDraftRunManager(async () => { throw new Error("Unexpected execution"); });
+  const failRead = async (): Promise<never> => { reads++; throw new Error("Synthetic private storage details"); };
+  const service = { run: async () => { throw new Error("Unexpected execution"); }, list: failRead, getById: failRead };
+  let closing = false;
+  const h = harness(origin, () => closing, "https://jarvis.example.ts.net", undefined, { manager, service });
+  for (const [path, message] of [
+    ["/api/celtics/drafts", "The saved Celtics drafts could not be loaded."],
+    ["/api/celtics/drafts/espn-123", "The saved Celtics draft could not be loaded."],
+  ] as const) {
+    const failed = await h.request("GET", path);
+    assert.equal(failed.status, 500);
+    assert.deepEqual(failed.body, { error: message });
+    assert.equal((await harness().request("GET", path)).status, 503);
+    assert.equal((await h.request("GET", path, { host: "untrusted.example" })).status, 403);
+  }
+  assert.equal(reads, 2);
+  closing = true;
+  for (const path of ["/api/celtics/drafts", "/api/celtics/drafts/espn-123"]) {
+    assert.equal((await h.request("GET", path)).status, 503);
+  }
+  assert.equal(reads, 2);
+  assert.equal(h.calls(), 0);
+});
+
+test("Celtics POST starts through the manager, handles busy state, and replays a retained ID", async () => {
+  let executions = 0;
+  let finish!: (outcome: CelticsDraftWorkflowOutcome) => void;
+  const manager = createCelticsDraftRunManager(async () => {
+    executions++; return new Promise(resolve => { finish = resolve; });
+  });
+  const service = { run: async () => { throw new Error("Direct service execution is forbidden"); }, list: async () => [], getById: async () => undefined };
+  const h = harness(origin, () => false, undefined, undefined, { manager, service });
+  const id = "12345678-1234-4234-8234-123456789abc";
+  const headers = { host, origin, "x-jarvis-request": "workflow", "x-jarvis-run-id": id };
+  const started = await h.request("POST", "/api/celtics/run", headers);
+  assert.equal(started.status, 202);
+  assert.deepEqual(started.body.run, { id, status: "running" });
+  assert.equal((await h.request("POST", "/api/celtics/run", headers)).body.run.id, id);
+  assert.equal(executions, 1);
+  assert.equal((await h.request("POST", "/api/celtics/run", { ...headers, "x-jarvis-run-id": "12345678-1234-4234-8234-123456789abd" })).status, 409);
+  finish({ status: "not_found" });
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  const replayed = await h.request("POST", "/api/celtics/run", headers);
+  assert.equal(replayed.status, 202);
+  assert.equal(replayed.body.run.status, "completed");
+  assert.equal(executions, 1);
+  assert.equal(h.calls(), 0);
+});
+
+test("Celtics POST validates request IDs before starting any execution", async () => {
+  let executions = 0;
+  const manager = createCelticsDraftRunManager(async () => { executions++; return { status: "not_found" }; });
+  const service = { run: async () => { throw new Error("Unexpected execution"); }, list: async () => [], getById: async () => undefined };
+  const h = harness(origin, () => false, undefined, undefined, { manager, service });
+  for (const id of [undefined, "", "invalid", ["12345678-1234-4234-8234-123456789abc"]]) {
+    const response = await h.request("POST", "/api/celtics/run", { host, origin, "x-jarvis-request": "workflow", ...(id === undefined ? {} : { "x-jarvis-run-id": id }) });
+    assert.equal(response.status, 400);
+    assert.equal(response.body.error, "The Celtics run ID is invalid.");
+  }
+  assert.equal(executions, 0);
+});
+
+test("Celtics cancellation targets its run and waits for execution to settle", async () => {
+  let finish!: (outcome: CelticsDraftWorkflowOutcome) => void;
+  let signal: AbortSignal | undefined;
+  const manager = createCelticsDraftRunManager(async value => { signal = value; return new Promise(resolve => { finish = resolve; }); });
+  const service = { run: async () => { throw new Error("Unexpected execution"); }, list: async () => [], getById: async () => undefined };
+  const h = harness(origin, () => false, undefined, undefined, { manager, service });
+  const id = "12345678-1234-4234-8234-123456789abc";
+  const other = "12345678-1234-4234-8234-123456789abd";
+  const headers = { host, origin, "x-jarvis-request": "workflow", "x-jarvis-run-id": id };
+  await h.request("POST", "/api/celtics/run", headers);
+  assert.equal((await h.request("POST", `/api/celtics/run/${other}/cancel`, headers)).status, 409);
+  assert.equal(signal?.aborted, false);
+  assert.equal((await h.request("POST", "/api/celtics/run/invalid/cancel", headers)).status, 400);
+  const cancelled = await h.request("POST", `/api/celtics/run/${id}/cancel`, headers);
+  assert.equal(cancelled.status, 202);
+  assert.equal(cancelled.body.run.id, id);
+  assert.equal(cancelled.body.run.status, "running");
+  assert.equal(signal?.aborted, true);
+  assert.equal((await h.request("POST", "/api/celtics/run", { ...headers, "x-jarvis-run-id": other })).status, 409);
+  finish({ status: "not_found" });
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.equal((await h.request("GET", `/api/celtics/run/${id}`)).body.run.status, "cancelled");
+  assert.equal((await h.request("POST", `/api/celtics/run/${id}/cancel`, headers)).status, 409);
+  assert.equal(h.calls(), 0);
+});
+
+test("Celtics POST routes retain host, origin, marker, shutdown, and availability checks", async () => {
+  let executions = 0;
+  const manager = createCelticsDraftRunManager(async () => { executions++; return { status: "not_found" }; });
+  const service = { run: async () => { throw new Error("Unexpected execution"); }, list: async () => [], getById: async () => undefined };
+  let closing = false;
+  const remoteOrigin = "https://jarvis.example.ts.net";
+  const h = harness(origin, () => closing, remoteOrigin, undefined, { manager, service });
+  const id = "12345678-1234-4234-8234-123456789abc";
+  const headers = { host, origin, "x-jarvis-request": "workflow", "x-jarvis-run-id": id };
+  for (const path of ["/api/celtics/run", `/api/celtics/run/${id}/cancel`]) {
+    for (const denied of [{ ...headers, host: "untrusted.example" }, { ...headers, origin: "https://untrusted.example" }, { host, origin }]) {
+      assert.equal((await h.request("POST", path, denied)).status, 403);
+    }
+    assert.equal((await harness().request("POST", path, headers)).status, 503);
+    closing = true;
+    assert.equal((await h.request("POST", path, headers)).status, 503);
+    closing = false;
+  }
+  assert.equal(executions, 0);
+  const remote = await h.request("POST", "/api/celtics/run", {
+    ...headers, host: "jarvis.example.ts.net", origin: remoteOrigin,
+  });
+  assert.equal(remote.status, 202);
+  assert.equal(executions, 1);
+});
+
+test("Celtics GET routes read current and retained runs without executing service work", async () => {
+  let executions = 0;
+  let serviceCalls = 0;
+  const manager = createCelticsDraftRunManager(async () => { executions++; return { status: "not_found" }; });
+  const service = {
+    run: async () => { serviceCalls++; throw new Error("Unexpected service execution"); },
+    list: async () => { throw new Error("Unexpected storage read"); },
+    getById: async () => { throw new Error("Unexpected storage read"); },
+  };
+  const h = harness(origin, () => false, undefined, undefined, { manager, service });
+  assert.deepEqual((await h.request("GET", "/api/celtics/run")).body, { run: null });
+  const first = "12345678-1234-4234-8234-123456789abc";
+  const second = "12345678-1234-4234-8234-123456789abd";
+  manager.startRun(first);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  manager.startRun(second);
+  const current = await h.request("GET", "/api/celtics/run");
+  assert.equal(current.status, 200);
+  assert.equal(current.body.run.id, second);
+  const retained = await h.request("GET", `/api/celtics/run/${first}`);
+  assert.equal(retained.status, 200);
+  assert.equal(retained.body.run.id, first);
+  assert.equal(retained.body.run.status, "completed");
+  assert.equal(executions, 2);
+  assert.equal(serviceCalls, 0);
+  assert.equal(h.calls(), 0);
+});
+
+test("Celtics run reads distinguish unavailable service, invalid IDs, and unknown runs", async () => {
+  const id = "12345678-1234-4234-8234-123456789abc";
+  for (const path of ["/api/celtics/run", `/api/celtics/run/${id}`]) {
+    const response = await harness().request("GET", path);
+    assert.equal(response.status, 503);
+    assert.equal(response.body.error, "The Celtics draft service is unavailable.");
+  }
+  const manager = createCelticsDraftRunManager(async () => { throw new Error("Unexpected execution"); });
+  const service = { run: async () => { throw new Error("Unexpected execution"); }, list: async () => [], getById: async () => undefined };
+  let closing = false;
+  const h = harness(origin, () => closing, undefined, undefined, { manager, service });
+  const invalid = await h.request("GET", "/api/celtics/run/not-a-uuid");
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.error, "The Celtics run ID is invalid.");
+  const missing = await h.request("GET", `/api/celtics/run/${id}`);
+  assert.equal(missing.status, 404);
+  assert.equal(missing.body.error, "The requested Celtics draft run is unavailable.");
+  assert.equal((await h.request("GET", "/api/celtics/run", { host: "untrusted.example" })).status, 403);
+  closing = true;
+  assert.equal((await h.request("GET", `/api/celtics/run/${id}`)).status, 503);
+});
 
 test("handoff POST validates content, waits for save completion, and never starts a workflow", async () => {
   let resolve!: () => void;

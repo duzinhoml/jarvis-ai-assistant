@@ -13,6 +13,8 @@ import type { ClassificationResult } from "../../commands/classifier.js";
 import type { ConversationTurn } from "../../conversation/history.js";
 import type { WorkflowClientOutcome } from "../../workflows/runTypes.js";
 import { buildWorkflowResponse } from "../../voice/workflowResponse.js";
+import type { CelticsDraftClientOutcome } from "../../celtics/runTypes.js";
+import { buildCelticsDraftResponse } from "../../voice/celticsResponse.js";
 import { waitForAbort } from "./request-harness.js";
 
 type ConversationCall = {
@@ -25,6 +27,7 @@ type ConversationCall = {
   onPlaybackRequested: (() => void) | undefined;
 };
 type Options = {
+  celticsClient?: (signal?: AbortSignal) => Promise<CelticsDraftClientOutcome>;
   workflowClient?: (signal?: AbortSignal) => Promise<WorkflowClientOutcome>;
   speak?: (text: string) => Promise<boolean>;
   memoryFacts?: memory.MemoryFact[];
@@ -46,6 +49,7 @@ export async function voiceHarness(options: Options = {}) {
   const classifications: { input: string; signal: AbortSignal | undefined }[] = [];
   const conversations: ConversationCall[] = [];
   const workflowSignals: (AbortSignal | undefined)[] = [];
+  const celticsSignals: (AbortSignal | undefined)[] = [];
   const files = new Map<string, Buffer>();
   const snapshots: Buffer[] = [];
   const wakeTranscripts: (string | Promise<string>)[] = [];
@@ -84,6 +88,14 @@ export async function voiceHarness(options: Options = {}) {
   }
 
   const imports: Record<string, unknown> = {
+    "../celtics/client.js": {
+      requestCelticsDraft: async (signal?: AbortSignal) => {
+        celticsSignals.push(signal);
+        if (!options.celticsClient) throw new Error("Unexpected Celtics client request");
+        return options.celticsClient(signal);
+      },
+    },
+    "./celticsResponse.js": { buildCelticsDraftResponse },
     "../workflows/index.js": {
       prepareCodingSession: () => { throw new Error("Voice must not execute a workflow directly"); },
       requestCodingSession: async (signal?: AbortSignal) => {
@@ -232,7 +244,7 @@ export async function voiceHarness(options: Options = {}) {
   }
 
   return {
-    logs, errors, spoken, executed, classifications, conversations, workflowSignals, snapshots, files,
+    logs, errors, spoken, executed, classifications, conversations, workflowSignals, celticsSignals, snapshots, files,
     checkWake, finishCommand, feedSilence, feedVoice, startCommand, shutdown,
     stopCalls: () => stopCalls,
     workerShutdowns: () => workerShutdowns,

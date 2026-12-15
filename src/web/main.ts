@@ -7,12 +7,19 @@ import {
 } from "../workflows/index.js";
 import { codingSessionHandoffPath } from "../workflows/config.js";
 import { createCodingSessionHandoffStore } from "../workflows/handoffStore.js";
+import { createCelticsDraftService } from "../celtics/service.js";
+import { celticsDraftFilePath } from "../celtics/config.js";
+import { createCelticsDraftRunManager } from "../celtics/runManager.js";
 
 const port: number = 3210;
 const origin: string = `http://127.0.0.1:${port}`;
 const remoteOrigin = process.argv[2];
 
 const handoffStore = createCodingSessionHandoffStore(codingSessionHandoffPath);
+
+const celticsService = createCelticsDraftService(celticsDraftFilePath);
+
+const celticsManager = createCelticsDraftRunManager(celticsService.run);
 
 const manager = createWorkflowRunManager(async (signal, request) => {
   const handoff = await handoffStore.load();
@@ -33,6 +40,7 @@ const server = createWorkflowServer(
   () => shuttingDown,
   remoteOrigin,
   handoffStore,
+  { manager: celticsManager, service: celticsService },
 );
 
 server.on("error", () => {
@@ -50,6 +58,9 @@ const shutdown = () => {
 
   const run = manager.getCurrentRun();
   if (run?.status === "running") manager.cancelRun(run.id);
+
+  const celticsRun = celticsManager.getCurrentRun();
+  if (celticsRun?.status === "running") celticsManager.cancelRun(celticsRun.id);
 
   const shutdownTimer = setTimeout(() => {
     server.closeAllConnections();

@@ -10,7 +10,8 @@ export type LocalCommand =
   | "PAUSE_MUSIC"
   | "RESUME_MUSIC"
   | "CLEAR_HISTORY"
-  | "PREPARE_CODING_SESSION";
+  | "PREPARE_CODING_SESSION"
+  | "DRAFT_CELTICS_FINAL_SCORE";
 
 const LOCAL_COMMANDS = [
   "GET_TIME",
@@ -25,6 +26,7 @@ const LOCAL_COMMANDS = [
   "RESUME_MUSIC",
   "CLEAR_HISTORY",
   "PREPARE_CODING_SESSION",
+  "DRAFT_CELTICS_FINAL_SCORE",
 ] as const;
 
 export const isValidLocalCommand = (value: string): value is LocalCommand => {
