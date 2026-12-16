@@ -1,9 +1,29 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { parseEspnFinalOvertimePeriods } from "../celtics/validation.js";
 import { parseScoreValue, parseEspnScore, parseEspnCompetitor, parseEspnMatchup, isCelticsMatchup, isEspnFinalStatus, parseEspnFinalCompetition, parseEspnGameDate, parseEspnFinalScheduleEvent, readEspnCelticsScheduleEvents, classifyEspnStatus, classifyEspnScheduleEvent, parseEspnFinalScoreboardEvent } from "../celtics/validation.js";
 
+test("final overtime parsing distinguishes regulation, OT, and multiple overtimes", () => {
+  const type = { name: "STATUS_FINAL", state: "post", completed: true };
+  for (const [period, expected] of [[4, 0], [5, 1], [6, 2], [7, 3]]) {
+    assert.equal(parseEspnFinalOvertimePeriods({ type, period }), expected);
+  }
+});
+
+test("final overtime parsing rejects missing, malformed, and nonfinal periods", () => {
+  const type = { name: "STATUS_FINAL", state: "post", completed: true };
+  for (const input of [null, [], {}, { type }, { period: 5 },
+    { type: { name: "STATUS_IN_PROGRESS", state: "in", completed: false }, period: 5 },
+    { type: { ...type, completed: false }, period: 5 }]) {
+    assert.equal(parseEspnFinalOvertimePeriods(input), null);
+  }
+  for (const period of [undefined, null, "4", "5", false, 0, -1, 3, 4.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(parseEspnFinalOvertimePeriods({ type, period }), null);
+  }
+});
+
 test("schedule event classification reads the single competition status", () => {
-  assert.equal(classifyEspnScheduleEvent({ competitions: [{ status: { type: { name: "STATUS_FINAL", state: "post", completed: true } } }] }), "final");
+  assert.equal(classifyEspnScheduleEvent({ competitions: [{ status: { period: 4, type: { name: "STATUS_FINAL", state: "post", completed: true } } }] }), "final");
   assert.equal(classifyEspnScheduleEvent({ competitions: [{ status: { type: { name: "STATUS_SCHEDULED", state: "pre", completed: false } } }] }), "not_final");
   for (const input of [null, [], {}, { competitions: [] }, { competitions: [null] },
     { competitions: [{}, {}] }, { competitions: [{}] }, { competitions: [{ status: null }] }]) {
@@ -12,7 +32,7 @@ test("schedule event classification reads the single competition status", () => 
 });
 
 test("status classification separates explicitly final games from unfinished games", () => {
-  assert.equal(classifyEspnStatus({ type: { name: "STATUS_FINAL", state: "post", completed: true } }), "final");
+  assert.equal(classifyEspnStatus({ period: 4, type: { name: "STATUS_FINAL", state: "post", completed: true } }), "final");
   for (const [name, state] of [["STATUS_SCHEDULED", "pre"], ["STATUS_IN_PROGRESS", "in"], ["STATUS_POSTPONED", "pre"]]) {
     assert.equal(classifyEspnStatus({ type: { name, state, completed: false } }), "not_final");
   }
@@ -20,10 +40,10 @@ test("status classification separates explicitly final games from unfinished gam
 
 test("status classification never treats contradictory or incomplete data as a finished game", () => {
   for (const input of [null, {}, { type: null }, { type: {} },
-    { type: { name: "STATUS_FINAL", state: "post", completed: false } },
-    { type: { name: "STATUS_FINAL", state: "pre", completed: false } },
+    { period: 4, type: { name: "STATUS_FINAL", state: "post", completed: false } },
+    { period: 4, type: { name: "STATUS_FINAL", state: "pre", completed: false } },
     { type: { name: "STATUS_SCHEDULED", state: "pre", completed: true } },
-    { type: { name: "STATUS_FINAL", state: "in", completed: true } },
+    { period: 4, type: { name: "STATUS_FINAL", state: "in", completed: true } },
     { type: { name: "STATUS_IN_PROGRESS", state: "in", completed: "false" } }]) {
     assert.equal(classifyEspnStatus(input), "invalid");
   }
@@ -64,15 +84,15 @@ test("ESPN game dates reject impossible dates and unexpected or ambiguous format
 });
 
 test("final status requires consistent explicit final, postgame, and completion fields", () => {
-  assert.equal(isEspnFinalStatus({ type: { name: "STATUS_FINAL", state: "post", completed: true } }), true);
-  assert.equal(isEspnFinalStatus({ type: { name: "STATUS_FINAL", state: "post", completed: true, detail: "Final/OT" } }), true);
+  assert.equal(isEspnFinalStatus({ period: 4, type: { name: "STATUS_FINAL", state: "post", completed: true } }), true);
+  assert.equal(isEspnFinalStatus({ period: 4, type: { name: "STATUS_FINAL", state: "post", completed: true, detail: "Final/OT" } }), true);
 });
 
 test("final status rejects malformed, live, postponed, and contradictory statuses", () => {
   for (const input of [null, [], {}, { type: null }, { type: [] }, { type: {} },
-    { type: { name: "STATUS_FINAL", state: "post" } },
-    { type: { name: "STATUS_FINAL", state: "post", completed: "true" } },
-    { type: { name: "STATUS_FINAL", state: "in", completed: true } },
+    { period: 4, type: { name: "STATUS_FINAL", state: "post" } },
+    { period: 4, type: { name: "STATUS_FINAL", state: "post", completed: "true" } },
+    { period: 4, type: { name: "STATUS_FINAL", state: "in", completed: true } },
     { type: { name: "STATUS_IN_PROGRESS", state: "in", completed: false } },
     { type: { name: "STATUS_SCHEDULED", state: "pre", completed: false } },
     { type: { name: "STATUS_POSTPONED", state: "post", completed: true } }]) {
@@ -84,7 +104,7 @@ const home = { homeAway: "home", team: { id: "17", displayName: "Brooklyn Nets",
 const away = { homeAway: "away", team: { id: "2", displayName: "Boston Celtics", abbreviation: "BOS" }, score: "115" };
 
 test("scoreboard candidates require final status on both the event and competition", () => {
-  const final = { type: { name: "STATUS_FINAL", state: "post", completed: true } };
+  const final = { period: 4, type: { name: "STATUS_FINAL", state: "post", completed: true } };
   const live = { type: { name: "STATUS_IN_PROGRESS", state: "in", completed: false } };
   const event = { id: "401910098", date: "2026-12-13T20:00Z", status: final,
     competitions: [{ status: final, competitors: [home, away] }] };
@@ -98,16 +118,16 @@ test("scoreboard candidates require final status on both the event and competiti
 test("schedule events produce normalized final-game candidates", () => {
   const event = {
     id: "401910098", date: "2026-12-13T20:00Z",
-    competitions: [{ status: { type: { name: "STATUS_FINAL", state: "post", completed: true } }, competitors: [home, away] }],
+    competitions: [{ status: { period: 4, type: { name: "STATUS_FINAL", state: "post", completed: true } }, competitors: [home, away] }],
   };
   assert.deepEqual(parseEspnFinalScheduleEvent(event), {
-    gameId: event.id, startsAt: "2026-12-13T20:00:00.000Z",
+    gameId: event.id, startsAt: "2026-12-13T20:00:00.000Z", overtimePeriods: 0,
     homeTeam: parseEspnCompetitor(home), awayTeam: parseEspnCompetitor(away),
   });
 });
 
 test("schedule events reject malformed metadata and missing or ambiguous competitions", () => {
-  const competition = { status: { type: { name: "STATUS_FINAL", state: "post", completed: true } }, competitors: [home, away] };
+  const competition = { status: { period: 4, type: { name: "STATUS_FINAL", state: "post", completed: true } }, competitors: [home, away] };
   const valid = { id: "401910098", date: "2026-12-13T20:00Z", competitions: [competition] };
   for (const input of [null, [], {}, { ...valid, id: 123 }, { ...valid, id: "" }, { ...valid, id: "invalid" },
     { ...valid, date: "2026-02-30T20:00Z" }, { ...valid, competitions: [] },
@@ -118,15 +138,15 @@ test("schedule events reject malformed metadata and missing or ambiguous competi
 });
 
 test("final competition combines status, Boston identity, and score validation", () => {
-  const status = { type: { name: "STATUS_FINAL", state: "post", completed: true } };
-  assert.deepEqual(parseEspnFinalCompetition({ status, competitors: [home, away] }), parseEspnMatchup([home, away]));
+  const status = { period: 4, type: { name: "STATUS_FINAL", state: "post", completed: true } };
+  assert.deepEqual(parseEspnFinalCompetition({ status, competitors: [home, away] }), { ...parseEspnMatchup([home, away]), overtimePeriods: 0 });
   const bostonHome = { ...away, homeAway: "home", score: "99" };
   const opponentAway = { ...home, homeAway: "away", score: "105" };
-  assert.deepEqual(parseEspnFinalCompetition({ status, competitors: [opponentAway, bostonHome] }), parseEspnMatchup([bostonHome, opponentAway]));
+  assert.deepEqual(parseEspnFinalCompetition({ status, competitors: [opponentAway, bostonHome] }), { ...parseEspnMatchup([bostonHome, opponentAway]), overtimePeriods: 0 });
 });
 
 test("final competition rejects tied, nonfinal, malformed, and unrelated games", () => {
-  const status = { type: { name: "STATUS_FINAL", state: "post", completed: true } };
+  const status = { period: 4, type: { name: "STATUS_FINAL", state: "post", completed: true } };
   for (const input of [null, [], {}, { competitors: [home, away] },
     { status: { type: { name: "STATUS_IN_PROGRESS", state: "in", completed: false } }, competitors: [home, away] },
     { status, competitors: [home, { ...away, score: home.score }] },
@@ -214,5 +234,17 @@ test("score values reject ambiguous strings, invalid numbers, and wrong types", 
   for (const input of [null, undefined, false, [], {}, "", " 115 ", "115.5", "1e2", "+115", "-1",
     "115\n", -1, 115.5, NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1, "9007199254740992"]) {
     assert.equal(parseScoreValue(input), null);
+  }
+});
+
+test("scoreboard final periods must agree at event and competition level", () => {
+  const final = (period: number) => ({ period, type: { name: "STATUS_FINAL", state: "post", completed: true } });
+  for (const period of [4, 5, 6]) {
+    const event = { id: "123", date: "2026-12-13T20:00Z", status: final(period),
+      competitions: [{ status: final(period), competitors: [home, away] }] };
+    assert.equal(parseEspnFinalScoreboardEvent(event)?.overtimePeriods, period - 4);
+    assert.equal(parseEspnFinalScoreboardEvent({ ...event, status: final(period + 1) }), null);
+    assert.equal(parseEspnFinalScoreboardEvent({ ...event, status: { type: final(period).type } }), null);
+    assert.equal(parseEspnFinalScoreboardEvent({ ...event, competitions: [{ status: { type: final(period).type }, competitors: [home, away] }] }), null);
   }
 });

@@ -4,7 +4,7 @@ import { verifyLatestCelticsGame } from "../celtics/retrieve.js";
 import type { CelticsVerificationDependencies } from "../celtics/types.js";
 
 const nowMs = Date.parse("2026-12-14T12:00:00.000Z");
-const finalStatus = { type: { name: "STATUS_FINAL", state: "post", completed: true } };
+const finalStatus = { period: 4, type: { name: "STATUS_FINAL", state: "post", completed: true } };
 function game() {
   return { id: "401910098", date: "2026-12-14T02:30Z", status: finalStatus, competitions: [{ status: finalStatus, competitors: [
     { homeAway: "home", team: { id: "17", displayName: "Brooklyn Nets", abbreviation: "BKN" }, score: "105" },

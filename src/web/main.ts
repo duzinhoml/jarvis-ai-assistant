@@ -10,6 +10,11 @@ import { createCodingSessionHandoffStore } from "../workflows/handoffStore.js";
 import { createCelticsDraftService } from "../celtics/service.js";
 import { celticsDraftFilePath } from "../celtics/config.js";
 import { createCelticsDraftRunManager } from "../celtics/runManager.js";
+import { createConfiguredCanvaService } from "../canva/service.js";
+import { handleCanvaRequest } from "../canva/routes.js";
+import { loadWorkflowEnvironment } from "./environment.js";
+
+loadWorkflowEnvironment();
 
 const port: number = 3210;
 const origin: string = `http://127.0.0.1:${port}`;
@@ -20,6 +25,7 @@ const handoffStore = createCodingSessionHandoffStore(codingSessionHandoffPath);
 const celticsService = createCelticsDraftService(celticsDraftFilePath);
 
 const celticsManager = createCelticsDraftRunManager(celticsService.run);
+const canvaService = createConfiguredCanvaService();
 
 const manager = createWorkflowRunManager(async (signal, request) => {
   const handoff = await handoffStore.load();
@@ -41,6 +47,7 @@ const server = createWorkflowServer(
   remoteOrigin,
   handoffStore,
   { manager: celticsManager, service: celticsService },
+  { service: canvaService, handle: handleCanvaRequest },
 );
 
 server.on("error", () => {
@@ -55,6 +62,7 @@ const shutdown = () => {
   shuttingDown = true;
 
   console.log("[workflow-server] Shutdown signal received.");
+  void canvaService.close();
 
   const run = manager.getCurrentRun();
   if (run?.status === "running") manager.cancelRun(run.id);

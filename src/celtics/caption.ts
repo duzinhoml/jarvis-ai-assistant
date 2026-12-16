@@ -15,17 +15,19 @@ export const buildCelticsFinalScoreCaption = (
   }
 
   const wonGame = bostonCeltics.score > opponent.score;
-  const margin = Math.abs(bostonCeltics.score - opponent.score);
 
-  const formattedDate = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(game.startsAt));
+  const finalLabel =
+    game.overtimePeriods === 0
+      ? "FINAL"
+      : game.overtimePeriods === 1
+        ? "FINAL (OT)"
+        : `FINAL (${game.overtimePeriods}OT)`;
 
-  return `FINAL: ${bostonCeltics.displayName} ${bostonCeltics.score}, ${opponent.displayName} ${opponent.score}.
-Boston ${wonGame ? "wins" : "falls"} by ${margin}.
-${formattedDate}
-Source: ${game.sourceUrl}`;
+  return wonGame
+    ? `${finalLabel} ☘️ | Celtics ${bostonCeltics.score}, ${opponent.displayName} ${opponent.score}
+
+Boston gets the win over ${opponent.displayName}. Who stood out to you tonight?`
+    : `${finalLabel} | Celtics ${bostonCeltics.score}, ${opponent.displayName} ${opponent.score}
+
+Boston falls to ${opponent.displayName}. What do you want to see Boston do differently next game?`;
 };

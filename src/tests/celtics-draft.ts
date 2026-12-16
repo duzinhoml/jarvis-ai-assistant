@@ -4,21 +4,21 @@ import { buildCelticsFinalScoreDraft } from "../celtics/draft.js";
 import type { VerifiedCelticsGame } from "../celtics/types.js";
 
 const game = (): VerifiedCelticsGame => ({
-  provider: "espn", gameId: "401910098", status: "final", startsAt: "2026-12-13T20:00:00.000Z",
+  provider: "espn", gameId: "401910098", status: "final", startsAt: "2026-12-13T20:00:00.000Z", overtimePeriods: 0,
   homeTeam: { id: "17", displayName: "Brooklyn Nets", abbreviation: "BKN", score: 105 },
   awayTeam: { id: "2", displayName: "Boston Celtics", abbreviation: "BOS", score: 115 },
   sourceUrl: "https://www.espn.com/nba/game/_/gameId/401910098", verifiedAt: "2026-12-14T12:00:00.000Z",
 });
 
-test("draft assembly produces a stable game key, factual caption, and original SVG", () => {
+test("draft assembly produces a stable game key, factual caption without generated artwork", () => {
   const input = game();
   const createdAt = "2026-12-14T12:01:00.000Z";
   const draft = buildCelticsFinalScoreDraft(input, createdAt)!;
   assert.equal(draft.id, "espn-401910098");
   assert.equal(draft.createdAt, createdAt);
   assert.deepEqual(draft.game, input);
-  assert.ok(draft.caption.includes("FINAL: Boston Celtics 115, Brooklyn Nets 105."));
-  assert.ok(draft.scorecardSvg.startsWith("<svg"));
+  assert.ok(draft.caption.includes("FINAL ☘️ | Celtics 115, Brooklyn Nets 105"));
+  assert.equal("scorecardSvg" in draft, false);
   assert.equal(buildCelticsFinalScoreDraft(input, "2026-12-14T12:02:00.000Z")?.id, draft.id);
   input.awayTeam.score = 999;
   assert.equal(draft.game.awayTeam.score, 115);

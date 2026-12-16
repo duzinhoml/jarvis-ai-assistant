@@ -441,7 +441,7 @@ loadHandoff();
   if (!startCelticsButton) return;
 
   const heading = document.getElementById("celtics-result-heading");
-  const image = document.getElementById("celtics-scorecard");
+  const summary = document.getElementById("celtics-game-summary");
   const caption = document.getElementById("celtics-caption");
   const source = document.getElementById("celtics-source");
   const verified = document.getElementById("celtics-verified");
@@ -470,9 +470,7 @@ loadHandoff();
       game.sourceUrl !==
         `https://www.espn.com/nba/game/_/gameId/${game.gameId}` ||
       !Number.isFinite(Date.parse(game.verifiedAt)) ||
-      typeof draft.caption !== "string" ||
-      typeof draft.scorecardSvg !== "string" ||
-      !draft.scorecardSvg.startsWith("<svg")
+      typeof draft.caption !== "string"
     ) {
       throw new Error("Invalid Celtics draft response.");
     }
@@ -520,7 +518,7 @@ loadHandoff();
   const hidePreview = () => {
     previewVersion++;
     celticsResultPanel.hidden = true;
-    image.removeAttribute("src");
+    summary.textContent = "";
     source.removeAttribute("href");
     caption.textContent = "";
     verified.textContent = "";
@@ -529,7 +527,7 @@ loadHandoff();
   const showDraft = (input, label) => {
     const draft = readDraft(input);
     heading.textContent = label;
-    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(draft.scorecardSvg)}`;
+    summary.textContent = "Verified game facts and caption are saved. Use the Canva section below to prepare the scorecard from your original artwork.";
     caption.textContent = draft.caption;
     source.href = draft.game.sourceUrl;
     verified.textContent = `Originally verified against ESPN: ${new Date(draft.game.verifiedAt).toLocaleString()}.`;

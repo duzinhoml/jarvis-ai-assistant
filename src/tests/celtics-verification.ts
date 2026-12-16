@@ -4,7 +4,7 @@ import { celticsCandidatesAgree, buildVerifiedCelticsGame } from "../celtics/ver
 import type { CelticsFinalGameCandidate } from "../celtics/types.js";
 
 const candidate = (): CelticsFinalGameCandidate => ({
-  gameId: "401910098", startsAt: "2026-12-13T20:00:00.000Z",
+  gameId: "401910098", startsAt: "2026-12-13T20:00:00.000Z", overtimePeriods: 0,
   homeTeam: { id: "17", displayName: "Brooklyn Nets", abbreviation: "BKN", score: 105 },
   awayTeam: { id: "2", displayName: "Boston Celtics", abbreviation: "BOS", score: 115 },
 });
@@ -38,7 +38,7 @@ test("verification rejects disagreement, invalid timestamps, and verification be
 test("candidate agreement compares values rather than object identity or property order", () => {
   const schedule = candidate();
   const scoreboard = { awayTeam: { ...schedule.awayTeam }, homeTeam: { ...schedule.homeTeam },
-    startsAt: schedule.startsAt, gameId: schedule.gameId };
+    startsAt: schedule.startsAt, overtimePeriods: schedule.overtimePeriods, gameId: schedule.gameId };
   assert.equal(celticsCandidatesAgree(schedule, scoreboard), true);
 });
 
@@ -57,4 +57,14 @@ test("candidate agreement rejects every mismatched field and swapped home/away p
     assert.equal(celticsCandidatesAgree(original, changed), false);
   }
   assert.equal(celticsCandidatesAgree(original, { ...original, homeTeam: original.awayTeam, awayTeam: original.homeTeam }), false);
+});
+
+test("verification retains agreed overtime and rejects regulation versus overtime disagreements", () => {
+  for (const overtimePeriods of [0, 1, 2, 3]) {
+    const schedule = { ...candidate(), overtimePeriods };
+    assert.equal(buildVerifiedCelticsGame(schedule, { ...schedule }, "2026-12-14T12:00:00.000Z")?.overtimePeriods, overtimePeriods);
+    const mismatch = { ...schedule, overtimePeriods: overtimePeriods + 1 };
+    assert.equal(celticsCandidatesAgree(schedule, mismatch), false);
+    assert.equal(buildVerifiedCelticsGame(schedule, mismatch, "2026-12-14T12:00:00.000Z"), null);
+  }
 });

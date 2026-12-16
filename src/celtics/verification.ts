@@ -21,7 +21,11 @@ export const celticsCandidatesAgree = (
     schedule.awayTeam.score === scoreboard.awayTeam.score;
 
   return (
-    hasSameGameId && hasSameStartTime && hasSameHomeInfo && hasSameAwayInfo
+    hasSameGameId &&
+    hasSameStartTime &&
+    hasSameHomeInfo &&
+    hasSameAwayInfo &&
+    schedule.overtimePeriods === scoreboard.overtimePeriods
   );
 };
 
@@ -45,6 +49,7 @@ export const buildVerifiedCelticsGame = (
     startsAt: schedule.startsAt,
     homeTeam: { ...schedule.homeTeam },
     awayTeam: { ...schedule.awayTeam },
+    overtimePeriods: schedule.overtimePeriods,
     sourceUrl: `https://www.espn.com/nba/game/_/gameId/${schedule.gameId}`,
     verifiedAt,
   };

@@ -23,7 +23,7 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   let celticsExecutions = 0;
   const notifications: unknown[] = [];
   let onListening!: () => void;
-  const calls = { close: 0, forceClose: 0, execute: 0 };
+  const calls = { close: 0, forceClose: 0, execute: 0, environmentLoads: 0 };
   const preparations: { request: CodingSessionRequest | undefined; handoff: CodingSessionHandoff | null | undefined }[] = [];
   const processMock = { argv: ["node", "synthetic-main.ts", ...(remoteOrigin === undefined ? [] : [remoteOrigin])],
     connected: ipc.enabled === true,
@@ -59,6 +59,12 @@ function harness(active = false, remoteOrigin?: string, ipc: {
     cancelRun: (id: string) => { cancelled.push(id); return true; },
   };
   const imports: Record<string, unknown> = {
+    "./environment.js": { loadWorkflowEnvironment: () => { calls.environmentLoads++; } },
+    "../canva/service.js": { createConfiguredCanvaService: () => {
+      assert.equal(calls.environmentLoads, 1, "Load runtime configuration before constructing Canva services");
+      return { close: async () => {} };
+    } },
+    "../canva/routes.js": { handleCanvaRequest: async () => false },
     "./runManager.js": { createWorkflowRunManager(callback: typeof execute) { execute = callback; return manager; } },
     "./server.js": { createWorkflowServer(value: unknown, origin: string, closing: () => boolean, configuredRemote?: string, store?: unknown,
       celtics?: { manager: unknown; service: unknown }) {
@@ -110,6 +116,7 @@ function harness(active = false, remoteOrigin?: string, ipc: {
 
 test("web startup wires Celtics dependencies without executing a draft request", () => {
   const h = harness();
+  assert.equal(h.calls.environmentLoads, 1);
   assert.equal(h.celticsExecutions(), 0);
   assert.deepEqual(h.celticsCancelled, []);
 });

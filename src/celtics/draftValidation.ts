@@ -1,108 +1,15 @@
 import { isCanonicalIsoTimestamp } from "./dates.js";
 import { buildCelticsFinalScoreDraft } from "./draft.js";
-import type {
-  CelticsDraftFile,
-  CelticsFinalScoreDraft,
-  FinalScoreTeam,
-  VerifiedCelticsGame,
-} from "./types.js";
-import { isCelticsMatchup, parseEspnCompetitor } from "./validation.js";
-
-export const parseStoredFinalScoreTeam = (
-  input: unknown,
-): FinalScoreTeam | null => {
-  if (typeof input !== "object" || input === null || Array.isArray(input))
-    return null;
-
-  if (
-    Object.keys(input).some((key) => {
-      return (
-        key !== "id" &&
-        key !== "displayName" &&
-        key !== "abbreviation" &&
-        key !== "score"
-      );
-    })
-  ) {
-    return null;
-  }
-
-  if (!("score" in input) || typeof input.score !== "number") return null;
-
-  return parseEspnCompetitor({ team: input, score: input.score });
-};
-
-export const parseStoredVerifiedCelticsGame = (
-  input: unknown,
-): VerifiedCelticsGame | null => {
-  if (typeof input !== "object" || input === null || Array.isArray(input))
-    return null;
-
-  const recordInput = input as Record<string, unknown>;
-
-  if (
-    Object.keys(recordInput).some((key) => {
-      return (
-        key !== "provider" &&
-        key !== "gameId" &&
-        key !== "status" &&
-        key !== "startsAt" &&
-        key !== "homeTeam" &&
-        key !== "awayTeam" &&
-        key !== "sourceUrl" &&
-        key !== "verifiedAt"
-      );
-    })
-  ) {
-    return null;
-  }
-
-  if (
-    recordInput.provider !== "espn" ||
-    recordInput.status !== "final" ||
-    typeof recordInput.gameId !== "string" ||
-    !recordInput.gameId.match(/^[0-9]+$/)
-  ) {
-    return null;
-  }
-
-  if (!isCanonicalIsoTimestamp(recordInput.verifiedAt)) return null;
-  if (!isCanonicalIsoTimestamp(recordInput.startsAt)) return null;
-  if (recordInput.verifiedAt < recordInput.startsAt) return null;
-
-  const parsedHomeTeam = parseStoredFinalScoreTeam(recordInput.homeTeam);
-  const parsedAwayTeam = parseStoredFinalScoreTeam(recordInput.awayTeam);
-  if (parsedHomeTeam === null || parsedAwayTeam === null) return null;
-
-  if (
-    parsedHomeTeam.id === parsedAwayTeam.id ||
-    !isCelticsMatchup({ homeTeam: parsedHomeTeam, awayTeam: parsedAwayTeam }) ||
-    parsedHomeTeam.score === parsedAwayTeam.score
-  ) {
-    return null;
-  }
-
-  if (
-    recordInput.sourceUrl !==
-    `https://www.espn.com/nba/game/_/gameId/${recordInput.gameId}`
-  ) {
-    return null;
-  }
-
-  return {
-    provider: "espn",
-    gameId: recordInput.gameId,
-    status: "final",
-    startsAt: recordInput.startsAt,
-    homeTeam: parsedHomeTeam,
-    awayTeam: parsedAwayTeam,
-    sourceUrl: recordInput.sourceUrl,
-    verifiedAt: recordInput.verifiedAt,
-  };
-};
+import type { CelticsDraftFile, CelticsFinalScoreDraft } from "./types.js";
+import { parseStoredVerifiedCelticsGame } from "./gameValidation.js";
+export {
+  parseStoredFinalScoreTeam,
+  parseStoredVerifiedCelticsGame,
+} from "./gameValidation.js";
 
 export const parseStoredCelticsDraft = (
   input: unknown,
+  allowLegacySvg = false,
 ): CelticsFinalScoreDraft | null => {
   if (typeof input !== "object" || input === null || Array.isArray(input))
     return null;
@@ -113,7 +20,7 @@ export const parseStoredCelticsDraft = (
         key !== "id" &&
         key !== "game" &&
         key !== "caption" &&
-        key !== "scorecardSvg" &&
+        !(allowLegacySvg && key === "scorecardSvg") &&
         key !== "createdAt"
       );
     })
@@ -125,8 +32,7 @@ export const parseStoredCelticsDraft = (
     !("game" in input) ||
     !("createdAt" in input) ||
     !("id" in input) ||
-    !("caption" in input) ||
-    !("scorecardSvg" in input)
+    !("caption" in input)
   ) {
     return null;
   }
@@ -144,8 +50,7 @@ export const parseStoredCelticsDraft = (
 
   if (
     input.id !== expectedDraft.id ||
-    input.caption !== expectedDraft.caption ||
-    input.scorecardSvg !== expectedDraft.scorecardSvg
+    input.caption !== expectedDraft.caption
   ) {
     return null;
   }
@@ -169,7 +74,7 @@ export const parseCelticsDraftFile = (
 
   if (
     !("version" in input) ||
-    input.version !== 1 ||
+    (input.version !== 2 && input.version !== 3) ||
     !("drafts" in input) ||
     !Array.isArray(input.drafts)
   ) {
@@ -180,7 +85,7 @@ export const parseCelticsDraftFile = (
   const ids = new Set<string>();
 
   for (const draft of input.drafts) {
-    const parsedDraft = parseStoredCelticsDraft(draft);
+    const parsedDraft = parseStoredCelticsDraft(draft, input.version === 2);
     if (parsedDraft === null) return null;
 
     if (ids.has(parsedDraft.id)) return null;
@@ -188,5 +93,5 @@ export const parseCelticsDraftFile = (
     parsedDrafts.push(parsedDraft);
   }
 
-  return { version: 1, drafts: parsedDrafts };
+  return { version: 3, drafts: parsedDrafts };
 };

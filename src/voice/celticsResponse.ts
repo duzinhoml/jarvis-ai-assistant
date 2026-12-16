@@ -17,7 +17,7 @@ export const buildCelticsDraftResponse = (
   }
 
   if (outcome.run.outcome?.status === "created") {
-    return "Your Celtics final-score draft is ready, Sir. Review the scorecard, caption, and source on the workflow page. Nothing was published.";
+    return "Your Celtics final-score draft is ready, Sir. Review the verified result, caption, and source on the workflow page, then prepare your Canva scorecard there. Nothing was published.";
   }
   if (outcome.run.outcome?.status === "existing") {
     return "That game's draft is already saved, Sir. You can review it on the workflow page. No duplicate was created.";

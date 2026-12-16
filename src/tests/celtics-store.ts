@@ -15,7 +15,7 @@ import { celticsCandidatesAgree } from "../celtics/verification.js";
 import type { CelticsDraftFile } from "../celtics/types.js";
 
 function simulatedStore(onLoad: () => Promise<void> = async () => {}) {
-  let file: CelticsDraftFile = { version: 1, drafts: [] };
+  let file: CelticsDraftFile = { version: 3, drafts: [] };
   let reads = 0;
   let writes = 0;
   const moduleObject = { exports: {} };
@@ -39,7 +39,7 @@ function simulatedStore(onLoad: () => Promise<void> = async () => {}) {
 
 function draft(gameId: string) {
   const game: VerifiedCelticsGame = {
-    provider: "espn", gameId, status: "final", startsAt: "2026-12-13T20:00:00.000Z",
+    provider: "espn", gameId, status: "final", startsAt: "2026-12-13T20:00:00.000Z", overtimePeriods: 0,
     homeTeam: { id: "17", displayName: "Brooklyn Nets", abbreviation: "BKN", score: 105 },
     awayTeam: { id: "2", displayName: "Boston Celtics", abbreviation: "BOS", score: 115 },
     sourceUrl: `https://www.espn.com/nba/game/_/gameId/${gameId}`, verifiedAt: "2026-12-14T12:00:00.000Z",
@@ -93,7 +93,7 @@ test("draft lookup finds the requested ID and does not mutate stored values", as
   context.after(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, "drafts.json");
   const first = draft("100"); const second = draft("101");
-  await saveCelticsDraftFile(path, { version: 1, drafts: [first, second] });
+  await saveCelticsDraftFile(path, { version: 3, drafts: [first, second] });
   const store = createCelticsDraftStore(path);
   const found = await store.getById(second.id);
   assert.deepEqual(found, second);
@@ -152,7 +152,7 @@ test("corrupt storage is not overwritten and a failed operation does not poison 
   await writeFile(path, "{");
   await assert.rejects(store.saveIfNew(draft("100")));
   assert.equal(await readFile(path, "utf8"), "{");
-  await saveCelticsDraftFile(path, { version: 1, drafts: [] });
+  await saveCelticsDraftFile(path, { version: 3, drafts: [] });
   assert.equal((await store.saveIfNew(draft("100"))).status, "created");
   await assert.rejects(store.saveIfNew({}), { message: "Cannot store an invalid Celtics draft." });
   assert.equal((await store.list()).length, 1);

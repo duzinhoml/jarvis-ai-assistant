@@ -8,7 +8,7 @@ import { createCelticsDraftStore } from "../celtics/store.js";
 import type { CelticsDraftWorkflowDependencies } from "../celtics/types.js";
 
 const nowMs = Date.parse("2026-12-14T12:00:00.000Z");
-const status = { type: { name: "STATUS_FINAL", state: "post", completed: true } };
+const status = { period: 4, type: { name: "STATUS_FINAL", state: "post", completed: true } };
 function event(bostonScore = "115") {
   return { id: "401910098", date: "2026-12-13T20:00Z", status, competitions: [{ status, competitors: [
     { homeAway: "home", team: { id: "17", displayName: "Brooklyn Nets", abbreviation: "BKN" }, score: "105" },
@@ -36,8 +36,8 @@ test("the complete workflow creates one draft under concurrent requests and reus
   const repeated = await draftLatestCelticsFinal(dependencies(restarted.saveIfNew));
   assert.equal(repeated.status, "existing");
   if (repeated.status === "existing") {
-    assert.ok(repeated.draft.caption.includes("Boston Celtics 115"));
-    assert.ok(repeated.draft.scorecardSvg.startsWith("<svg"));
+    assert.ok(repeated.draft.caption.includes("Celtics 115"));
+    assert.equal("scorecardSvg" in repeated.draft, false);
     assert.equal(repeated.draft.game.sourceUrl, "https://www.espn.com/nba/game/_/gameId/401910098");
   }
   assert.equal((await restarted.list()).length, 1);

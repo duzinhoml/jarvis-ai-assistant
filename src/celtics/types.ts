@@ -12,6 +12,7 @@ export type VerifiedCelticsGame = {
   startsAt: string;
   homeTeam: FinalScoreTeam;
   awayTeam: FinalScoreTeam;
+  overtimePeriods: number;
   sourceUrl: string;
   verifiedAt: string;
 };
@@ -26,6 +27,7 @@ export type CelticsFinalGameCandidate = {
   startsAt: string;
   homeTeam: FinalScoreTeam;
   awayTeam: FinalScoreTeam;
+  overtimePeriods: number;
 };
 
 export type CelticsScheduleSelection =
@@ -48,12 +50,11 @@ export type CelticsFinalScoreDraft = {
   id: string;
   game: VerifiedCelticsGame;
   caption: string;
-  scorecardSvg: string;
   createdAt: string;
 };
 
 export type CelticsDraftFile = {
-  version: 1;
+  version: 3;
   drafts: CelticsFinalScoreDraft[];
 };
 
@@ -74,3 +75,7 @@ export type CelticsDraftWorkflowOutcome =
   | CelticsDraftSaveOutcome
   | { status: "not_found" }
   | { status: "unverified" };
+
+export type FinalScoreCompetition = FinalScoreMatchup & {
+  overtimePeriods: number;
+};

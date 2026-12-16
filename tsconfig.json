@@ -1,5 +1,6 @@
 {
   // Visit https://aka.ms/tsconfig to read more about this file
+  "exclude": ["apps/canva-editor", "node_modules", "dist"],
   "compilerOptions": {
     // File Layout
     "rootDir": "./src",

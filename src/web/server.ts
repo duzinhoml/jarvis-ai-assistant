@@ -17,6 +17,7 @@ import { parseHandoffSaveBody } from "../workflows/handoffValidation.js";
 import type { CodingSessionHandoffSaveRequest } from "../workflows/handoffTypes.js";
 import type { createCelticsDraftRunManager } from "../celtics/runManager.js";
 import type { createCelticsDraftService } from "../celtics/service.js";
+import type { CanvaService } from "../canva/service.js";
 
 type CodingSessionHandoffStore = ReturnType<
   typeof createCodingSessionHandoffStore
@@ -115,6 +116,7 @@ export const createWorkflowServer = (
   remoteOrigin?: string,
   handoffStore?: CodingSessionHandoffStore,
   celtics?: CelticsServerDependencies,
+  canva?: { service: CanvaService; handle: typeof import("../canva/routes.js").handleCanvaRequest },
 ) => {
   const originUrl = new URL(expectedOrigin);
 
@@ -221,6 +223,18 @@ export const createWorkflowServer = (
       response.end(clientScript);
       return;
     }
+
+    if (request.method === "GET" && request.url === "/canva-client.js") {
+      response.statusCode = 200;
+      response.setHeader("Content-Type", "text/javascript; charset=utf-8");
+      response.setHeader("Cache-Control", "no-store");
+      response.setHeader("X-Content-Type-Options", "nosniff");
+      response.end(readFileSync(new URL("./canva-client.js", import.meta.url), "utf8"));
+      return;
+    }
+
+    if (canva && await canva.handle(request, response, expectedOrigin, canva.service,
+      celtics?.service.getById, readRequestBody, sendJson)) return;
 
     if (request.method === "GET" && request.url === "/api/run") {
       sendJson(response, 200, {

@@ -5,7 +5,7 @@ import { buildCelticsFinalScoreDraft } from "../celtics/draft.js";
 import type { VerifiedCelticsGame } from "../celtics/types.js";
 
 const game = (): VerifiedCelticsGame => ({
-  provider: "espn", gameId: "401910098", status: "final", startsAt: "2026-12-13T20:00:00.000Z",
+  provider: "espn", gameId: "401910098", status: "final", startsAt: "2026-12-13T20:00:00.000Z", overtimePeriods: 0,
   homeTeam: { id: "17", displayName: "Brooklyn Nets", abbreviation: "BKN", score: 105 },
   awayTeam: { id: "2", displayName: "Boston Celtics", abbreviation: "BOS", score: 115 },
   sourceUrl: "https://www.espn.com/nba/game/_/gameId/401910098", verifiedAt: "2026-12-14T12:00:00.000Z",
@@ -20,19 +20,29 @@ test("stored drafts round-trip with independent game data and original creation 
 });
 
 test("draft files accept empty storage and independently validate every retained draft", () => {
-  assert.deepEqual(parseCelticsDraftFile({ version: 1, drafts: [] }), { version: 1, drafts: [] });
+  assert.deepEqual(parseCelticsDraftFile({ version: 3, drafts: [] }), { version: 3, drafts: [] });
   const draft = buildCelticsFinalScoreDraft(game(), "2026-12-14T12:01:00.000Z")!;
-  const parsed = parseCelticsDraftFile({ version: 1, drafts: [draft] })!;
+  const parsed = parseCelticsDraftFile({ version: 3, drafts: [draft] })!;
   assert.deepEqual(parsed.drafts, [draft]);
   parsed.drafts[0]!.game.awayTeam.score = 999;
   assert.equal(draft.game.awayTeam.score, 115);
 });
 
+test("legacy version-2 drafts retain verified facts while obsolete SVG is dropped and never evaluated", () => {
+  const draft = buildCelticsFinalScoreDraft(game(), "2026-12-14T12:01:00.000Z")!;
+  const legacy = { ...draft, scorecardSvg: '<svg><script>legacy artwork is never evaluated</script></svg>' };
+  const parsed = parseCelticsDraftFile({ version: 2, drafts: [legacy] });
+  assert.deepEqual(parsed, { version: 3, drafts: [draft] });
+  assert.equal("scorecardSvg" in parsed!.drafts[0]!, false);
+  assert.equal(parseCelticsDraftFile({ version: 3, drafts: [legacy] }), null);
+  assert.equal(parseCelticsDraftFile({ version: 2, drafts: [{ ...legacy, caption: "Unverified result" }] }), null);
+});
+
 test("draft files reject invalid roots, versions, records, and duplicate game keys", () => {
   const draft = buildCelticsFinalScoreDraft(game(), "2026-12-14T12:01:00.000Z")!;
-  for (const input of [null, [], {}, { version: 2, drafts: [] }, { version: 1, drafts: {} },
-    { version: 1, drafts: [], extra: true }, { version: 1, drafts: [draft, null] },
-    { version: 1, drafts: [draft, draft] }]) {
+  for (const input of [null, [], {}, { version: 1, drafts: [] }, { version: 3, drafts: {} },
+    { version: 3, drafts: [], extra: true }, { version: 3, drafts: [draft, null] },
+    { version: 3, drafts: [draft, draft] }]) {
     assert.equal(parseCelticsDraftFile(input), null);
   }
 });
@@ -86,5 +96,14 @@ test("stored teams reject extra fields, alternate score formats, and incomplete 
     { ...team, score: { value: 115, displayValue: "115" } }, { ...team, score: -1 },
     { ...team, id: 2 }, { id: "2", score: 115 }, { ...team, displayName: " " }]) {
     assert.equal(parseStoredFinalScoreTeam(input), null);
+  }
+});
+
+test("stored games require explicit nonnegative integer overtime counts", () => {
+  for (const overtimePeriods of [0, 1, 2, 3]) {
+    assert.equal(parseStoredVerifiedCelticsGame({ ...game(), overtimePeriods })?.overtimePeriods, overtimePeriods);
+  }
+  for (const overtimePeriods of [undefined, null, "0", false, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(parseStoredVerifiedCelticsGame({ ...game(), overtimePeriods }), null);
   }
 });

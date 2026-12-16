@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { selectLatestCelticsFinal, findEspnScoreboardCandidate } from "../celtics/selection.js";
 
 const nowMs = Date.parse("2026-12-14T12:00:00.000Z");
-const finalStatus = { type: { name: "STATUS_FINAL", state: "post", completed: true } };
+const finalStatus = { period: 4, type: { name: "STATUS_FINAL", state: "post", completed: true } };
 const event = (id: string, date: string, status = finalStatus) => ({ id, date, competitions: [{ status, competitors: [
   { homeAway: "home", team: { id: "17", displayName: "Brooklyn Nets", abbreviation: "BKN" }, score: "105" },
   { homeAway: "away", team: { id: "2", displayName: "Boston Celtics", abbreviation: "BOS" }, score: "115" },
@@ -49,7 +49,7 @@ test("duplicate final game IDs and equal-start games fail instead of depending o
 });
 
 test("unfinished games are skipped and an empty or old schedule reports no recent final", () => {
-  const scheduled = event("102", "2026-12-15T20:00Z", { type: { name: "STATUS_SCHEDULED", state: "pre", completed: false } });
+  const scheduled = event("102", "2026-12-15T20:00Z", { period: 0, type: { name: "STATUS_SCHEDULED", state: "pre", completed: false } });
   assert.deepEqual(selectLatestCelticsFinal(schedule([scheduled]), nowMs), { status: "not_found" });
   assert.deepEqual(selectLatestCelticsFinal(schedule([]), nowMs), { status: "not_found" });
   assert.deepEqual(selectLatestCelticsFinal(schedule([event("100", "2026-11-14T11:59Z")]), nowMs), { status: "not_found" });

@@ -13,7 +13,7 @@ export const loadCelticsDraftFile = async (
     response = await readFile(filePath, { encoding: "utf8" });
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error) {
-      if (error.code === "ENOENT") return { version: 1, drafts: [] };
+      if (error.code === "ENOENT") return { version: 3, drafts: [] };
     }
     throw error;
   }

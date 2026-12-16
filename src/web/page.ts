@@ -36,8 +36,6 @@ export const renderWorkflowPage = (): string => {
       .note { font-size: .9rem; }
       #start-celtics { background: #a4e4bd; color: #102a1b; border-color: #a4e4bd; }
       #celtics-status { min-height: 3.2em; }
-      #celtics-scorecard { display: block; width: 100%; max-width: 540px; height: auto;
-        margin: 20px auto; border-radius: 8px; }
       a { color: #97dcf0; overflow-wrap: anywhere; }
       a:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
       @media (max-width: 480px) {
@@ -47,6 +45,7 @@ export const renderWorkflowPage = (): string => {
       }
     </style>
     <script src="/client.js" defer></script>
+    <script src="/canva-client.js" defer></script>
   </head>
   <body>
     <main>
@@ -94,7 +93,7 @@ export const renderWorkflowPage = (): string => {
       <p class="note">This page shows the latest run. The service retains up to 20 runs in memory. Restarting the server clears them.</p>
       <section aria-labelledby="celtics-heading">
         <h2 id="celtics-heading">Celtics final-score draft</h2>
-        <p>Prepare a scorecard and caption for the most recent completed Celtics game within the past 30 days, checked against ESPN.</p>
+        <p>Verify the most recent completed Celtics game within the past 30 days and prepare its factual caption. Use your Canva artwork below for the scorecard.</p>
         <p class="note">Draft only. Nothing is published to Instagram. Saved drafts remain available after a restart.</p>
         <div class="controls">
           <button id="start-celtics" type="button" disabled>Draft Celtics final-score post</button>
@@ -103,7 +102,7 @@ export const renderWorkflowPage = (): string => {
         <p id="celtics-status" role="status" aria-live="polite" aria-atomic="true">Celtics draft controls are not connected yet.</p>
         <div id="celtics-result" hidden>
           <h3 id="celtics-result-heading">Final-score draft</h3>
-          <img id="celtics-scorecard" alt="Celtics final-score card">
+          <p id="celtics-game-summary"></p>
           <h3>Caption</h3>
           <pre id="celtics-caption"></pre>
           <p><a id="celtics-source" target="_blank" rel="noopener noreferrer">View game on ESPN</a></p>
@@ -112,6 +111,27 @@ export const renderWorkflowPage = (): string => {
         <h3>Saved drafts</h3>
         <p id="celtics-saved-status" class="note">Saved drafts are not loaded yet.</p>
         <ul id="celtics-saved-drafts"></ul>
+      </section>
+      <section aria-labelledby="canva-heading">
+        <h2 id="canva-heading">Celtics Hustle — Canva copy</h2>
+        <p>Use your original Canva artwork with a saved verified game. The master stays untouched. Opponent nameplates stay green; add your own photo in Canva.</p>
+        <p class="note">Connect and manage Canva on this Mac at http://127.0.0.1:3210. Reconnect after restarting JARVIS. On Canva Free, add the photo in Canva and export the finished post; transparent-background export is not included.</p>
+        <div class="controls">
+          <button id="canva-connect" type="button" disabled>Connect Canva on this Mac</button>
+          <button id="canva-disconnect" type="button" disabled>Disconnect Canva</button>
+          <button id="canva-refresh" type="button">Refresh Canva status</button>
+        </div>
+        <p id="canva-status" role="status" aria-live="polite" aria-atomic="true">Loading Canva status…</p>
+        <label for="canva-draft">Saved verified game</label>
+        <p id="canva-drafts-status" class="note" role="status">Loading saved verified games…</p>
+        <select id="canva-draft" disabled aria-label="Saved verified game"></select>
+        <div class="controls"><button id="canva-editor-data" type="button" disabled>Download game data for Canva editor</button></div>
+        <p id="canva-editor-message" class="note" role="status"></p>
+        <div class="controls"><button id="canva-prepare" type="button" disabled>Create or reuse Canva copy</button></div>
+        <p class="note">Open the tracked copy below, then import the downloaded game JSON in JARVIS Celtics inside Canva. Filling saves through Canva; inspect the design and exported PNG there. JARVIS does not yet receive confirmation that the editor fill was completed.</p>
+        <p class="note">The scorecard displays FINAL for every completed game, including overtime. Verified overtime information remains in the game facts and caption.</p>
+        <p><a id="canva-open" target="_blank" rel="noopener noreferrer" hidden>Open the separate Canva copy</a></p>
+        <p class="note">One copy reservation per game is kept across restarts. An uncertain result requires manual review instead of another automatic copy. Nothing is posted to Instagram.</p>
       </section>
     </main>
   </body>

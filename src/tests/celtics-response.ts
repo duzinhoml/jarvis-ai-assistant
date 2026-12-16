@@ -6,7 +6,7 @@ import type { CelticsDraftWorkflowOutcome } from "../celtics/types.js";
 
 const id = "12345678-1234-4234-8234-123456789abc";
 const draft = buildCelticsFinalScoreDraft({
-  provider: "espn", gameId: "123", status: "final", startsAt: "2026-12-13T20:00:00.000Z",
+  provider: "espn", gameId: "123", status: "final", startsAt: "2026-12-13T20:00:00.000Z", overtimePeriods: 0,
   homeTeam: { id: "17", displayName: "Brooklyn Nets", abbreviation: "BKN", score: 105 },
   awayTeam: { id: "2", displayName: "Boston Celtics", abbreviation: "BOS", score: 115 },
   sourceUrl: "https://www.espn.com/nba/game/_/gameId/123", verifiedAt: "2026-12-14T12:00:00.000Z",
@@ -33,7 +33,6 @@ test("Celtics responses distinguish every workflow outcome without reading the c
   for (const [outcome, expected] of cases) {
     const text = buildCelticsDraftResponse({ status: "finished", run: { id, status: "completed", outcome } })!;
     assert.match(text, expected);
-    assert.ok(!text.includes(draft.scorecardSvg));
     assert.ok(!text.includes(draft.caption));
   }
 });

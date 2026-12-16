@@ -1,5 +1,6 @@
 import type {
   CelticsFinalGameCandidate,
+  FinalScoreCompetition,
   FinalScoreMatchup,
   FinalScoreTeam,
 } from "./types.js";
@@ -160,7 +161,7 @@ export const isEspnFinalStatus = (input: unknown): boolean => {
 
 export const parseEspnFinalCompetition = (
   input: unknown,
-): FinalScoreMatchup | null => {
+): FinalScoreCompetition | null => {
   if (typeof input !== "object" || input === null || Array.isArray(input))
     return null;
 
@@ -175,9 +176,13 @@ export const parseEspnFinalCompetition = (
   if (parsedCompetitors.homeTeam.score === parsedCompetitors.awayTeam.score)
     return null;
 
+  const overtimePeriods = parseEspnFinalOvertimePeriods(input.status);
+  if (overtimePeriods === null) return null;
+
   return {
     homeTeam: parsedCompetitors.homeTeam,
     awayTeam: parsedCompetitors.awayTeam,
+    overtimePeriods,
   };
 };
 
@@ -222,6 +227,7 @@ export const parseEspnFinalScheduleEvent = (
     startsAt: parsedDate,
     homeTeam: parsedCompetitions.homeTeam,
     awayTeam: parsedCompetitions.awayTeam,
+    overtimePeriods: parsedCompetitions.overtimePeriods,
   };
 };
 
@@ -317,5 +323,31 @@ export const parseEspnFinalScoreboardEvent = (
   if (!("status" in input)) return null;
   if (!isEspnFinalStatus(input.status)) return null;
 
-  return parseEspnFinalScheduleEvent(input);
+  const eventOvertimePeriods = parseEspnFinalOvertimePeriods(input.status);
+  if (eventOvertimePeriods === null) return null;
+
+  const candidate = parseEspnFinalScheduleEvent(input);
+  if (candidate === null) return null;
+
+  return candidate.overtimePeriods === eventOvertimePeriods ? candidate : null;
+};
+
+export const parseEspnFinalOvertimePeriods = (
+  input: unknown,
+): number | null => {
+  if (typeof input !== "object" || input === null || Array.isArray(input))
+    return null;
+
+  if (!isEspnFinalStatus(input)) return null;
+
+  if (
+    !("period" in input) ||
+    typeof input.period !== "number" ||
+    !Number.isSafeInteger(input.period) ||
+    input.period < 4
+  ) {
+    return null;
+  }
+
+  return input.period - 4;
 };

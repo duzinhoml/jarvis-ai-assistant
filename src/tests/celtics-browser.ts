@@ -18,7 +18,7 @@ class Element {
 }
 const id = "12345678-1234-4234-8234-123456789abc";
 const draft = {
-  id: "espn-123", caption: "Literal <strong>caption</strong>", scorecardSvg: "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+  id: "espn-123", caption: "Literal <strong>caption</strong>",
   game: { provider: "espn", gameId: "123", status: "final", sourceUrl: "https://www.espn.com/nba/game/_/gameId/123", verifiedAt: "2026-12-14T12:00:00.000Z" },
 };
 function harness() {
@@ -48,7 +48,7 @@ function harness() {
 }
 async function flush() { for (let i = 0; i < 20; i++) await Promise.resolve(); }
 
-test("Celtics browser startup only reads and a new request renders literal caption and image", async () => {
+test("Celtics browser startup only reads and a new request renders literal caption without generated artwork", async () => {
   const h = harness();
   assert.deepEqual(h.requests.map(r => r.url), ["/api/celtics/run", "/api/celtics/drafts"]);
   await h.ready();
@@ -59,7 +59,8 @@ test("Celtics browser startup only reads and a new request renders literal capti
   await starting;
   assert.equal(h.get("celtics-result").hidden, false);
   assert.equal(h.get("celtics-caption").textContent, draft.caption);
-  assert.ok(h.get("celtics-scorecard").src.startsWith("data:image/svg+xml"));
+  assert.match(h.get("celtics-game-summary").textContent, /Canva/);
+  assert.equal(h.get("celtics-scorecard").src, "");
   assert.equal(h.get("celtics-source").href, draft.game.sourceUrl);
   h.reply(3, { drafts: [draft] }); await flush();
   assert.equal(h.get("celtics-saved-drafts").children.length, 1);
