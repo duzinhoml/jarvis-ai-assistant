@@ -2,16 +2,16 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 37 complete: Canva scorecards from verified Celtics drafts, with preserved outlines, tracked copies, and manual photo/export.
+Mark II, Milestone 38 complete: JARVIS Celtics runs from an uploaded Canva bundle without the local editor server on port 8080.
 
 ## Last completed step
 
-Passed win/loss, long-name, Mac/iPhone, reuse, restart, and overtime checks; 722 JARVIS tests and 7 editor tests pass.
+Built/uploaded a 1.13 MB bundle; reopen, JSON import, fill, PNG export, and repeat opening passed with port 8080 stopped. Seven editor tests pass.
 
 ## Next small step
 
-Review, commit, and push Milestone 37, then choose the next scope. Setup: docs/canva.md and apps/canva-editor/README.md.
+Review, commit, and push Milestone 38, then choose the next scope. Rebuild and re-upload the bundle after future editor-code changes.
 
 ## Known blockers
 
-No known blockers. The Canva editor server on port 8080 is required during development; photo placement and export remain manual.
+No known blockers. JARVIS on port 3210 is still needed for drafts, copies, and downloads. Canva photos/export and JSON import remain manual.

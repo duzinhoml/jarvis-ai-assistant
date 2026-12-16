@@ -15,12 +15,43 @@ PATH="/opt/homebrew/opt/node@22/bin:$PATH" npm ci --ignore-scripts
 PATH="/opt/homebrew/opt/node@22/bin:$PATH" npm start
 ```
 
-Keep the development server on localhost:8080 running while opening/using JARVIS
-Celtics in Canva. The Developer Portal's Development URL remains localhost:8080.
-An absent local-config preview-link warning is expected; preview from the portal.
-No credentials or environment files are included or needed by this app's source.
-A future uploaded bundle could remove the local server requirement; uploading is
-not part of this milestone's delivered setup.
+The local server is now optional, for editing/testing source through the
+Development URL. Normal use runs the uploaded Canva bundle and needs no port-8080
+server. The Developer Portal retains localhost:8080 for optional development;
+choose **JavaScript bundle** in Preview options when using the hosted version.
+No credentials or environment files are included in this app's source.
+
+## Build and upload a standalone bundle
+
+```sh
+PATH="/opt/homebrew/opt/node@22/bin:$PATH" npm run build
+```
+
+The explicit frontend-only Webpack build writes `dist/app.js`, embeds styles and
+assets, forbids split chunks/source maps, and checks Canva's 5 MB single-file
+limit before replacing the previous bundle. It does not run Canva's CLI config
+loader, dotenv, a backend, or any environment-file loader. A failed build leaves
+the previous output in place. Build artifacts remain ignored by Git.
+
+In Developer Portal, open JARVIS Celtics → Inside Canva → Code upload and upload
+`dist/app.js` under JavaScript bundle. Under Preview options choose **JavaScript
+bundle**, then Preview. The existing Development URL may remain for optional
+future development; selecting the uploaded bundle is what controls this preview.
+No public submission or app-store release is required for the current preview test.
+
+Milestone 38 acceptance passed: the bundle (1,133,495 bytes) was uploaded and
+saved, and Canva explicitly confirmed it was running from the app source bundle,
+not localhost. The user then stopped port 8080 and passed app reopening, JSON
+import, inspection/fill, PNG field/outline checks, and repeat opening in a copy.
+The app remains a draft; no public release was submitted. Clearing Development URL
+failed to save, so it remains available for optional development without affecting
+the tested bundle-based flow.
+
+After changing editor code, rebuild and upload the new app.js: changes on disk do
+not update the hosted version automatically. Keep the prior bundle/source version
+if rollback is needed. JARVIS's separate port-3210 service remains necessary for
+verification, copy creation, and downloading game data, not for filling downloaded
+JSON through the hosted editor.
 
 ## Normal use
 

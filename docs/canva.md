@@ -11,7 +11,7 @@ The artwork source is the user's [two-layer master](https://www.canva.com/design
 5. Open the tracked copy, open **JARVIS Celtics** inside Canva, and import the JSON. Review the displayed facts and source, inspect the copy, then explicitly click Fill. Canva may autosave those edits immediately; this is not a temporary JARVIS approval transaction.
 6. Inspect the design and the exported PNG. Add your own photo and export manually. Nothing is published to Instagram.
 
-The editor app is in `apps/canva-editor`, with separate dependencies and Node 22/24/26. During development its server must run at localhost:8080 while Canva loads the app. JARVIS's server remains at port 3210; once JSON is downloaded, the editor does not fetch from that server. See the app README for startup commands. A future uploaded bundle can remove the local development-server requirement; this is not configured yet.
+The editor app is in `apps/canva-editor`, with separate dependencies and Node 22/24/26. Normal use now runs the uploaded Canva bundle; no localhost:8080 server is required. The local server is optional for source development. JARVIS's server remains at port 3210; once JSON is downloaded, the editor does not fetch from that server. See the app README for startup commands. The user verified the uploaded bundle with port 8080 stopped; rebuild/re-upload after future editor-code changes.
 
 The SDK `openDesign` path identifies two score boxes wholly on each side by their geometry, never list order. It plans all replacements before changing existing text ranges and leaves FINAL unchanged. Grouped, locked, rotated, missing, or ambiguous editable game fields are rejected. The user passed the selected-draft fill and PNG export check, confirming correct fields, full outlines, and no leftover 444 without refreshing Effects. The tracked copy/import/fill/export flow passed the user’s live checks.
 
@@ -72,3 +72,16 @@ The SVG/PNG renderer is retired. Compatible version-2 drafts preserve validated 
 Run root `npm test`, TypeScript, and the editor package's separate TypeScript/tests. Current checks cover OAuth guards, safe routes, copy-only creation, no text mutations, reuse across restart, uncertain outcomes, legacy link preservation, imported-data validation, and position-based layer selection. Real Canva export appearance remains a live acceptance check.
 
 Official references: [Canva setup](https://www.canva.dev/docs/apps/quickstart/), [MCP access](https://www.canva.dev/docs/apps/mcp/access/), and [editor openDesign API](https://www.canva.dev/docs/apps/api/latest/design-open-design/).
+
+## Milestone 38: uploaded editor bundle
+
+The editor has an explicit environment-file-free `npm run build` script producing
+one `dist/app.js` with embedded CSS/assets and a 5 MB cap. The 1.13 MB bundle was
+uploaded to the existing draft app, and Preview options → JavaScript bundle
+rendered successfully with Canva's bundle-not-localhost confirmation. The app was
+not publicly submitted. The existing Development URL remains for optional development
+(clear failed to save); the preview source was explicitly switched to the bundle.
+The user passed app reopening, normal-copy JSON import, inspect/fill, PNG field/outline
+checks, and repeat opening with the port-8080 server stopped. Milestone 38 is complete
+for this uploaded-draft-app scope; no public marketplace release was submitted. Port 3210 remains
+the separate JARVIS service. Build/upload instructions are in the editor README.

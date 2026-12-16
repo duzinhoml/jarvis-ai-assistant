@@ -6,7 +6,7 @@
   },
   "scripts": {
     "start": "npx @canva/cli apps start",
-    "build": "npx @canva/cli apps build",
+    "build": "node scripts/build-bundle.mjs",
     "lint:types": "tsc --noEmit",
     "test": "jest --no-cache --detectOpenHandles --passWithNoTests"
   },

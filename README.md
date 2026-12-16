@@ -383,6 +383,12 @@ Canva Free supports ordinary editing, but transparent-background export requires
 
 Earlier dependency review reported five high-severity audit entries in the existing Kokoro/Transformers dependency chain, its nested Sharp, tar, and ws. Dependency remediation requires a separate compatibility review; no automatic audit fix was applied. Direct SVG rendering dependencies were removed with that retired workflow.
 
+### Hosted Canva Editor Bundle (Milestone 38)
+
+JARVIS Celtics now runs from a standalone JavaScript bundle uploaded to the existing Canva draft app. Normal scorecard import, fill, and export no longer require the local editor server on port 8080. The user passed reopen, JSON import, inspection/fill, PNG checks, and repeat opening with that server stopped. JARVIS's separate port-3210 service remains necessary for verifying games, tracking copies, and downloading game data.
+
+Build from `apps/canva-editor` using Node 22/24/26 and `npm run build`, then upload `dist/app.js` in the Canva Developer Portal. The explicit frontend build embeds styles/assets, enforces one file below 5 MB, and does not load environment files. Select **JavaScript bundle** under Preview options. Future editor-code changes require rebuilding and re-uploading; `npm start` remains optional for local source development. No public app release or automatic JSON transfer was added. See the [editor setup](apps/canva-editor/README.md).
+
 ## Architecture
 
 JARVIS is being developed around several core responsibilities:
@@ -487,6 +493,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Protect handoff notes from stale edits with revision-aware saving (Milestone 35).
 - [x] Prepare on-demand verified Celtics final-score drafts with captions, sources, and duplicate prevention (Milestone 36).
 - [x] Create tracked Canva copies and fill two-layer scorecards through the editor app, with manual review, photos, and export (Milestone 37).
+- [x] Build and upload the Canva editor bundle so normal scorecard editing no longer needs a local port-8080 server (Milestone 38).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 
