@@ -60,7 +60,16 @@ JSON through the hosted editor.
 3. Download its game-data JSON and open the tracked copy link.
 4. Open JARVIS Celtics inside the copy; import the JSON and review facts/source.
 5. Click **Inspect Canva copy**, then **Fill selected game in Canva copy**.
-6. Inspect the design and PNG, add your own game photo, and export manually.
+6. Choose a local JPG/PNG up to 7 MB, review its preview, then click **Apply photo as background**. This uploads the image and replaces the current page background without filters. Check Canva's crop and adjust if needed, then export the PNG manually.
+
+Background application accepts either the original placeholders or fields matching
+the imported game. It checks the current page before uploading and again before
+applying, rejecting a page switch. Foreground elements are not edited by this
+action. Clearing the local selection does not remove an already applied background.
+Milestone 39 live checks passed placement/export with preserved outlines, replacement,
+and offline failure followed by successful retry after reconnecting. Automatic photo
+discovery, Vignette/Aero filters, automatic export, and approval feedback to JARVIS
+are not implemented.
 
 Filenames include Eastern game date, teams, and ESPN ID, for example
 `2026-12-14-celtics-vs-wizards-espn-401910107-canva.json`. Legacy filenames and

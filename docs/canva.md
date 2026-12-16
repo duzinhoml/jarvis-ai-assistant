@@ -9,7 +9,7 @@ The artwork source is the user's [two-layer master](https://www.canva.com/design
 3. **Create or reuse Canva copy** creates an independent copy of the two-layer source, or returns the already tracked record for that game. It does not open a text transaction or edit any text through MCP.
 4. **Download game data for Canva editor** exports text built from the server's stored validated game facts. The data contains no credentials, authorization state, or Canva edit links. Download again after a template-version change; old files are rejected.
 5. Open the tracked copy, open **JARVIS Celtics** inside Canva, and import the JSON. Review the displayed facts and source, inspect the copy, then explicitly click Fill. Canva may autosave those edits immediately; this is not a temporary JARVIS approval transaction.
-6. Inspect the design and the exported PNG. Add your own photo and export manually. Nothing is published to Instagram.
+6. Choose a JPG or PNG from that game (up to 7 MB). Selection only shows a local preview. **Apply photo as background** uploads it to Canva and replaces the current page background without filters. The imported game must match the scorecard's placeholders or filled fields. Review the crop in Canva and adjust if needed, then export manually. Nothing is published to Instagram. Milestone 39 live acceptance passed placement/export, replacement, and offline failure followed by successful retry after reconnecting, with scorecard artwork/effects preserved.
 
 The editor app is in `apps/canva-editor`, with separate dependencies and Node 22/24/26. Normal use now runs the uploaded Canva bundle; no localhost:8080 server is required. The local server is optional for source development. JARVIS's server remains at port 3210; once JSON is downloaded, the editor does not fetch from that server. See the app README for startup commands. The user verified the uploaded bundle with port 8080 stopped; rebuild/re-upload after future editor-code changes.
 
@@ -65,7 +65,7 @@ acceptance. The agreed milestone acceptance checks are complete.
 
 ## Limits and checks
 
-Canva Free does not include transparent-background export. Add your photo in Canva and export the finished composition. No automatic photo retrieval, cloud watcher, scheduled checks, automatic export, or Instagram publishing is included.
+Canva Free does not include transparent-background export. Apply your selected photo and export the finished composition. No automatic photo retrieval, cloud watcher, scheduled checks, automatic export, or Instagram publishing is included. Vignette 50 and Natural Aero 40 are deferred by agreement; the background path applies no filters. The 7 MB input cap accommodates Canva's 10 MB base64 data-URL limit.
 
 The SVG/PNG renderer is retired. Compatible version-2 drafts preserve validated facts/captions/timestamps while dropping obsolete SVG; normal saves write version 3. Existing saved drafts and copy records are not reset by the new flow.
 

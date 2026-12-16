@@ -389,6 +389,12 @@ JARVIS Celtics now runs from a standalone JavaScript bundle uploaded to the exis
 
 Build from `apps/canva-editor` using Node 22/24/26 and `npm run build`, then upload `dist/app.js` in the Canva Developer Portal. The explicit frontend build embeds styles/assets, enforces one file below 5 MB, and does not load environment files. Select **JavaScript bundle** under Preview options. Future editor-code changes require rebuilding and re-uploading; `npm start` remains optional for local source development. No public app release or automatic JSON transfer was added. See the [editor setup](apps/canva-editor/README.md).
 
+### Game Photo Backgrounds (Milestone 39)
+
+The Canva editor now previews a selected local JPG/PNG (up to 7 MB) and explicitly uploads/applies it as the page background. It checks the imported game's placeholder or filled scorecard before upload and rechecks the page before changing only its background media. Text effects and foreground artwork remain intact. Live checks passed placement/export, replacing an existing photo, and failed-upload recovery after reconnecting. Thirteen editor tests and TypeScript passed.
+
+Photos are supplied by the user, filters are deferred, crop review and PNG export remain manual. Automatic photo discovery, unattended composition, and an approval screen in JARVIS are future work.
+
 ## Architecture
 
 JARVIS is being developed around several core responsibilities:
@@ -494,6 +500,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Prepare on-demand verified Celtics final-score drafts with captions, sources, and duplicate prevention (Milestone 36).
 - [x] Create tracked Canva copies and fill two-layer scorecards through the editor app, with manual review, photos, and export (Milestone 37).
 - [x] Build and upload the Canva editor bundle so normal scorecard editing no longer needs a local port-8080 server (Milestone 38).
+- [x] Apply an approved unfiltered game photo behind the Canva scorecard, with replacement and upload-failure recovery (Milestone 39).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 

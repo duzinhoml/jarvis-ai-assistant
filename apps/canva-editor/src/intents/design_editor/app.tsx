@@ -1,19 +1,40 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Rows, Text } from "@canva/app-ui-kit";
 import { openDesign } from "@canva/design";
 import * as styles from "styles/components.css";
 import { parseEditorData, editorFileDraftId } from "./editor-data";
 import type { EditorData } from "./editor-data";
 import { planTemplateChanges, TemplateValidationError } from "./template-plan";
+import { applyPhotoBackground, MAX_PHOTO_BYTES } from "./photo-background";
 
 export const App = () => {
   const [data, setData] = useState<EditorData | undefined>();
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
+  const [photo, setPhoto] = useState<{ name: string; url: string; file: File }>();
+  const [photoReady, setPhotoReady] = useState(false);
+  const [photoApplied, setPhotoApplied] = useState(false);
+  const [photoMessage, setPhotoMessage] = useState("Choose an unfiltered JPG or PNG from the selected game. Selecting a photo only previews it. Apply uploads it to Canva and replaces the current page background.");
+  useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url); }, [photo]);
+
+  const choosePhoto = (file: File | undefined) => {
+    if (!file) return;
+    setPhoto(undefined);
+    setPhotoReady(false); setPhotoApplied(false);
+    const supported = (file.type === "image/png" && /\.png$/i.test(file.name))
+      || (file.type === "image/jpeg" && /\.jpe?g$/i.test(file.name));
+    if (!supported || file.size === 0 || file.size > MAX_PHOTO_BYTES) {
+      setPhotoMessage("Choose a nonempty JPG or PNG up to 7 MB. Nothing was uploaded or changed in Canva.");
+      return;
+    }
+    setPhoto({ name: file.name, url: URL.createObjectURL(file), file });
+    setPhotoMessage("Loading photo preview. Nothing has been uploaded or applied to Canva.");
+  };
   const [message, setMessage] = useState("Open your separate two-layer scorecard copy. Both scores must have two 444 layers, with Boston on the left and the opponent on the right.");
 
   const loadData = async (file: File | undefined) => {
     setData(undefined); setReady(false);
+    setPhotoApplied(false);
     if (!file) return;
     const expectedDraftId = editorFileDraftId(file.name);
     if (!expectedDraftId) {
@@ -67,6 +88,20 @@ export const App = () => {
     } finally { setBusy(false); }
   };
 
+  const applyPhoto = async () => {
+    if (!photo || !photoReady || !data || busy || photoApplied) return;
+    setBusy(true);
+    setPhotoMessage("Uploading the selected photo and applying it behind the scorecard. Stay on this page until the operation finishes.");
+    try {
+      await applyPhotoBackground(photo.file, data);
+      setPhotoApplied(true);
+      setPhotoMessage("Photo background applied without filters. Review Canva's crop and adjust it if needed. Scorecard elements were not edited. Export a PNG to check the finished post; nothing has been published.");
+    } catch (error) {
+      setPhotoMessage(error instanceof TemplateValidationError ? error.message
+        : "The photo operation was not confirmed. Inspect the background before retrying; the photo may already be in your Canva uploads or on the page.");
+    } finally { setBusy(false); }
+  };
+
   return (
     <div className={styles.scrollContainer}>
       <Rows spacing="2u">
@@ -78,6 +113,16 @@ export const App = () => {
           <Text>Draft: {data.draftId}. Verified at: {data.verifiedAt}.</Text>
           <Text>Source: {data.sourceUrl}</Text>
         </>}
+        <label>Game photo (JPG or PNG, up to 7 MB)<input type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" disabled={busy} onChange={(event) => { choosePhoto(event.target.files?.[0]); event.target.value = ""; }} /></label>
+        {photo && <>
+          <Text>Selected photo: {photo.name}</Text>
+          <img className={styles.photoPreview} src={photo.url} alt="Selected game photo preview"
+            onLoad={() => { setPhotoReady(true); setPhotoMessage("Photo preview ready. Confirm this is a separate scorecard copy and the photo belongs to the imported game. Apply replaces the existing page background without filters. Filling game text remains a separate action."); }}
+            onError={() => { setPhoto(undefined); setPhotoReady(false); setPhotoMessage("The photo could not be decoded. Choose another JPG or PNG. Nothing was uploaded or changed in Canva."); }} />
+          <Button variant="secondary" disabled={busy} onClick={() => { setPhoto(undefined); setPhotoReady(false); setPhotoApplied(false); setPhotoMessage("Photo selection cleared. Clearing the selection does not remove a background already applied to Canva."); }}>Clear selected photo</Button>
+        </>}
+        <Button variant="primary" disabled={busy || !data || !photoReady || !photo || photoApplied} onClick={applyPhoto}>Apply photo as background</Button>
+        <Text>{photoMessage}</Text>
         <Button variant="secondary" disabled={busy || !data} onClick={inspect}>Inspect Canva copy</Button>
         <Button variant="primary" disabled={busy || !ready || !data} onClick={fill}>Fill selected game in Canva copy</Button>
         <Text>{message}</Text>
