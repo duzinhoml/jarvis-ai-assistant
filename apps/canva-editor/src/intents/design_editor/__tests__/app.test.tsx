@@ -1,4 +1,4 @@
-import { openDesign } from "@canva/design";
+import { openDesign, requestExport } from "@canva/design";
 import { fireEvent } from "@testing-library/react";
 import { App } from "../app";
 import { renderInTestProvider } from "../../../utils/test_render";
@@ -15,6 +15,7 @@ describe("Outline experiment safety", () => {
     fireEvent.load(preview);
     expect(result.getByText(/Photo preview ready/)).toBeTruthy();
     expect(openDesign).not.toHaveBeenCalled();
+    expect(requestExport).not.toHaveBeenCalled();
     fireEvent.click(result.getByRole("button", { name: "Clear selected photo" }));
     expect(result.queryByAltText("Selected game photo preview")).toBeNull();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test-photo");
@@ -29,5 +30,9 @@ describe("Outline experiment safety", () => {
     expect(openDesign).not.toHaveBeenCalled();
     const button = result.getByRole("button", { name: "Fill selected game in Canva copy" }) as HTMLButtonElement;
     expect(button.disabled || button.getAttribute("aria-disabled") === "true").toBe(true);
+    for (const name of ["Export finished post as PNG", "Open exported PNG to save"]) {
+      const control = result.getByRole("button", { name }) as HTMLButtonElement;
+      expect(control.disabled || control.getAttribute("aria-disabled") === "true").toBe(true);
+    }
   });
 });

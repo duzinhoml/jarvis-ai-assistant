@@ -65,6 +65,17 @@ acceptance. The agreed milestone acceptance checks are complete.
 
 ## Limits and checks
 
+Milestone 40 is complete for editor-assisted export: the editor offers a guarded single-page PNG export,
+an exported-image preview with a 1080 × 1350 dimension check, and an explicit
+external-open action for saving. Canva's export dialog still requires user input;
+the app cannot force scale through this SDK. Keep 1× selected. Cancellation,
+unfinished fields, absent backgrounds, and multiple outputs are handled without
+design edits. Export links remain temporary in-memory references, not saved records
+or approval evidence. User-run live checks passed export/preview/save at the target
+size with correct fields, crop and outlines, and cancellation followed by successful
+retry. All 20 editor tests, TypeScript, and bundle build passed. Automatic export
+delivery to JARVIS and an approval screen remain future work.
+
 Canva Free does not include transparent-background export. Apply your selected photo and export the finished composition. No automatic photo retrieval, cloud watcher, scheduled checks, automatic export, or Instagram publishing is included. Vignette 50 and Natural Aero 40 are deferred by agreement; the background path applies no filters. The 7 MB input cap accommodates Canva's 10 MB base64 data-URL limit.
 
 The SVG/PNG renderer is retired. Compatible version-2 drafts preserve validated facts/captions/timestamps while dropping obsolete SVG; normal saves write version 3. Existing saved drafts and copy records are not reset by the new flow.

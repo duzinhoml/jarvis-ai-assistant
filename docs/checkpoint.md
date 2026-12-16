@@ -2,16 +2,16 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 39 complete: apply an approved unfiltered game photo behind the existing Canva scorecard.
+Mark II, Milestone 40 complete: export a finished Celtics PNG through the Canva app, with a preview and explicit save/open action.
 
 ## Last completed step
 
-Photo placement/export, replacement, and offline recovery passed live. All 13 editor tests, TypeScript, and bundle build passed.
+PNG export/preview/save and cancellation/retry passed live. Fields, crop, outlines, and 1080 × 1350 passed. Twenty editor tests, types, and build pass.
 
 ## Next small step
 
-Review and commit Milestone 39, then choose the next step toward a complete post ready for approval in JARVIS.
+Review, commit, and push Milestone 40, then choose the next step toward a post ready for approval in JARVIS.
 
 ## Known blockers
 
-No known blockers for this scope. Photo choice, crop review, JSON import, and export remain manual. Filters and unattended posting are deferred.
+No known blockers for this scope. Export dialog and browser saving remain manual. No JARVIS export receipt, approval screen, or publishing exists.

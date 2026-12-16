@@ -395,6 +395,12 @@ The Canva editor now previews a selected local JPG/PNG (up to 7 MB) and explicit
 
 Photos are supplied by the user, filters are deferred, crop review and PNG export remain manual. Automatic photo discovery, unattended composition, and an approval screen in JARVIS are future work.
 
+### Finished Post PNG Export (Milestone 40)
+
+JARVIS Celtics can now open Canva's PNG export flow after checking a single filled scorecard and photo background. The exported snapshot is previewed and checked for 1080 × 1350 dimensions before an explicit open/save action becomes available. Live checks passed export, saving, field/crop/outline appearance, and cancellation followed by successful retry. All 20 editor tests, TypeScript, and the bundle build passed.
+
+Canva's dialog still requires confirmation at 1×, and the browser may require saving the opened PNG. The app does not infer download success or approval, send the PNG back to JARVIS, or publish to Instagram. Export again after subsequent design edits.
+
 ## Architecture
 
 JARVIS is being developed around several core responsibilities:
@@ -501,6 +507,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Create tracked Canva copies and fill two-layer scorecards through the editor app, with manual review, photos, and export (Milestone 37).
 - [x] Build and upload the Canva editor bundle so normal scorecard editing no longer needs a local port-8080 server (Milestone 38).
 - [x] Apply an approved unfiltered game photo behind the Canva scorecard, with replacement and upload-failure recovery (Milestone 39).
+- [x] Export a finished PNG through the Canva app with a dimension-checked preview and explicit open/save action (Milestone 40).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 

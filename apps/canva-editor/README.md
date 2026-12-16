@@ -61,6 +61,16 @@ JSON through the hosted editor.
 4. Open JARVIS Celtics inside the copy; import the JSON and review facts/source.
 5. Click **Inspect Canva copy**, then **Fill selected game in Canva copy**.
 6. Choose a local JPG/PNG up to 7 MB, review its preview, then click **Apply photo as background**. This uploads the image and replaces the current page background without filters. Check Canva's crop and adjust if needed, then export the PNG manually.
+7. **Export finished post as PNG** checks one matching filled scorecard and a photo background, then opens Canva's PNG-only dialog. Keep 1× / 1080 × 1350. The returned preview must load at that size before **Open exported PNG to save** becomes available. The browser may download the image or open it for manual saving. Cancelling is supported; a saved file or approval is never inferred from opening its link.
+
+The exported preview is a snapshot. Export again after any subsequent Canva edits.
+Temporary export links stay only in editor memory and are not logged or journaled.
+No export file is sent to JARVIS's server and no Instagram publication occurs.
+
+Milestone 40 live acceptance passed PNG export/preview/save at 1080 × 1350,
+correct fields, crop and score outlines, plus cancellation followed by a successful
+export retry. Twenty editor tests, TypeScript, and bundle build passed. The
+supported flow still includes Canva's export dialog and explicit browser saving.
 
 Background application accepts either the original placeholders or fields matching
 the imported game. It checks the current page before uploading and again before
