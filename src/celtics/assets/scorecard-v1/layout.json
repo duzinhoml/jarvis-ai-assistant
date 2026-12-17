@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "canvas": {
+    "width": 1080,
+    "height": 1350
+  },
+  "pdfPage": {
+    "width": 810,
+    "height": 1012.5
+  },
+  "colors": {
+    "cream": [
+      255,
+      232,
+      178
+    ],
+    "green": [
+      0,
+      53,
+      31
+    ],
+    "shadow": [
+      128,
+      105,
+      50
+    ]
+  },
+  "scores": {
+    "fontSize": 101.98500061035156,
+    "creamStroke": 6.8,
+    "greenStroke": 2.0,
+    "positions": [
+      {
+        "centerX": 216.4412155267334,
+        "baselineY": 898.2561000000001
+      },
+      {
+        "centerX": 595.0598530728149,
+        "baselineY": 897.23016
+      }
+    ]
+  },
+  "opponent": {
+    "centerX": 594.45124,
+    "baselineY": 800.5293,
+    "fontSize": 25.995,
+    "maxWidth": 194,
+    "trackingEm": 0.07,
+    "shadows": [
+      {
+        "dx": 2.4,
+        "dy": 1.92,
+        "opacity": 0.3
+      },
+      {
+        "dx": 1.2,
+        "dy": 0.96,
+        "opacity": 0.5
+      }
+    ]
+  },
+  "date": {
+    "centerX": 405,
+    "baselineY": 950.50006,
+    "fontSize": 25.995,
+    "maxWidth": 196,
+    "trackingEm": 0.07,
+    "strokeEm": 0.035
+  },
+  "status": "FINAL",
+  "assets": {
+    "artwork.pdf": "8049c44eac01e2584c9d32d2f213a3147fb07863d6d6662fd88d2b85de3b8624",
+    "texture.pdf": "cfd5b4392a65606016e514c9f200ddded4dc493e39f5d5f2bf523f57f494af7d",
+    "scores.ttf": "4784541b553a7e68ac54d012ecb4803929d61e0d7434cfe1a4d9fe61a205b7d9",
+    "labels.ttf": "e3378b4cb9d8bc80540778c09ebb7f54c1f43c589f9cd64b0f2d39429a7b2108"
+  }
+}

@@ -25,6 +25,7 @@ function harness() {
   runInNewContext(source, {
     module: moduleObject, exports: moduleObject.exports, URL, Buffer,
     require(name: string) {
+      if (name === "node:fs/promises" || name === "node:os" || name === "node:path") return {};
       if (name === "node:http") return { createServer(callback: typeof handler) { handler = callback; return {}; } };
       if (name === "node:fs") return { readFileSync: () => "/* synthetic client */" };
       if (name === "./page.js") return { renderWorkflowPage };

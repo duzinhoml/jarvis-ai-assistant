@@ -11,3 +11,11 @@ export const celticsPostReviewFilePath = fileURLToPath(
 export const celticsPostImageDirectory = fileURLToPath(
   new URL("../../data/celtics-post-images/", import.meta.url),
 );
+
+export const celticsRendererPythonPath = fileURLToPath(
+  new URL("../../.venv/celtics-renderer/bin/python", import.meta.url),
+);
+
+export const celticsRendererWorkerPath = fileURLToPath(
+  new URL("./renderer/render.py", import.meta.url),
+);

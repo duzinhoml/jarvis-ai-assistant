@@ -11,6 +11,9 @@ import type {
 import type { createWorkflowRunManager } from "./runManager.js";
 import { renderWorkflowPage } from "./page.js";
 import { readFileSync } from "node:fs";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parseCodingSessionBody } from "../workflows/sessionRequest.js";
 import type { createCodingSessionHandoffStore } from "../workflows/handoffStore.js";
 import { parseHandoffSaveBody } from "../workflows/handoffValidation.js";
@@ -18,6 +21,7 @@ import type { CodingSessionHandoffSaveRequest } from "../workflows/handoffTypes.
 import type { createCelticsDraftRunManager } from "../celtics/runManager.js";
 import type { createCelticsDraftService } from "../celtics/service.js";
 import type { createCelticsPostReviewService } from "../celtics/reviewService.js";
+import type { createCelticsRenderReviewService } from "../celtics/renderReviewService.js";
 import type { CanvaService } from "../canva/service.js";
 
 type CodingSessionHandoffStore = ReturnType<
@@ -30,6 +34,7 @@ type CelticsServerDependencies = {
   manager: ReturnType<typeof createCelticsDraftRunManager>;
   service: ReturnType<typeof createCelticsDraftService>;
   reviews?: ReturnType<typeof createCelticsPostReviewService>;
+  renderer?: ReturnType<typeof createCelticsRenderReviewService>;
 };
 
 const uuidPattern =
@@ -77,12 +82,21 @@ class RequestBodyTooLargeError extends Error {}
 const readRequestBytes = async (
   request: IncomingMessage,
   maxBytes: number = 2048,
+  signal?: AbortSignal,
 ): Promise<Buffer> => {
   let totalBytes: number = 0;
   let chunks: Buffer[] = [];
   let tooLarge: boolean = false;
 
+  let onAbort: (() => void) | undefined;
   return new Promise<Buffer>((resolve, reject) => {
+    onAbort = () => {
+      tooLarge = true;
+      chunks.length = 0;
+      reject(new Error("The request was cancelled."));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
     request.on("data", (chunk: Buffer) => {
       if (tooLarge) return;
 
@@ -114,7 +128,7 @@ const readRequestBytes = async (
     request.on("aborted", () => {
       reject(new Error("The coding-session request was aborted."));
     });
-  });
+  }).finally(() => { if (onAbort) signal?.removeEventListener("abort", onAbort); });
 };
 
 const readRequestBody = async (
@@ -186,6 +200,8 @@ export const createWorkflowServer = (
     new URL("./client.js", import.meta.url),
     "utf8",
   );
+
+  let renderingPhoto = false;
 
   return createServer(async (request, response) => {
     const requestOrigin = originByHost.get(request.headers.host ?? "");
@@ -276,7 +292,7 @@ export const createWorkflowServer = (
       return;
 
     const reviewRoute = request.url?.match(
-      /^\/api\/celtics\/reviews(?:\/([^/]+)(?:\/(image|decision|images\/([^/]+)\.png))?)?$/,
+      /^\/api\/celtics\/reviews(?:\/([^/]+)(?:\/(image|render|decision|images\/([^/]+)\.png))?)?$/,
     );
 
     if (reviewRoute) {
@@ -286,9 +302,10 @@ export const createWorkflowServer = (
       const readReview = request.method === "GET" && action === undefined;
       const readImage = request.method === "GET" && imageSha256 !== undefined;
       const uploadImage = request.method === "POST" && action === "image";
+      const renderPhoto = request.method === "POST" && action === "render";
       const decideReview = request.method === "POST" && action === "decision";
 
-      if (!readReview && !readImage && !uploadImage && !decideReview) {
+      if (!readReview && !readImage && !uploadImage && !renderPhoto && !decideReview) {
         sendJson(response, 404, { error: "Not found." });
         return;
       }
@@ -307,6 +324,96 @@ export const createWorkflowServer = (
         sendJson(response, 503, {
           error: "The Celtics post review service is unavailable.",
         });
+        return;
+      }
+
+      if (renderPhoto) {
+        const renderer = celtics?.renderer;
+        if (!renderer) {
+          sendJson(response, 503, { error: "The Celtics photo renderer is unavailable." });
+          return;
+        }
+        const contentType = request.headers["content-type"];
+        if (contentType !== "image/png" && contentType !== "image/jpeg") {
+          sendJson(response, 415, { error: "Upload a PNG or JPEG game photo." });
+          return;
+        }
+        const revision = request.headers["x-jarvis-review-revision"];
+        if (typeof revision !== "string" || (revision !== "none" && !/^[a-f0-9]{64}$/.test(revision))) {
+          sendJson(response, 400, { error: "The current review revision is required before rendering a post." });
+          return;
+        }
+        if (renderingPhoto) {
+          sendJson(response, 409, { error: "A Celtics photo is already being rendered. Wait for it to finish before retrying." });
+          return;
+        }
+        renderingPhoto = true;
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        const disconnected = () => { if (!response.writableEnded) abort(); };
+        request.once("aborted", abort);
+        response.once("close", disconnected);
+        const shutdownPoll = setInterval(() => { if (isShuttingDown()) abort(); }, 100);
+        shutdownPoll.unref();
+        let directory: string | undefined;
+        const uploadTimeout = setTimeout(abort, 15_000);
+        try {
+          let bytes: Buffer;
+          try {
+            bytes = await readRequestBytes(request, 10_485_760, controller.signal);
+            clearTimeout(uploadTimeout);
+          } catch (error) {
+            if (!response.destroyed) {
+              sendJson(response, isShuttingDown() ? 503 : error instanceof RequestBodyTooLargeError ? 413 : 400,
+                { error: "The photo upload could not be read or exceeded 10 MB." });
+            }
+            return;
+          }
+          controller.signal.throwIfAborted();
+          const isPng = bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+          const isJpeg = bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
+          if ((contentType === "image/png" && !isPng) || (contentType === "image/jpeg" && !isJpeg)) {
+            sendJson(response, 400, { error: "The uploaded file does not match its PNG or JPEG photo type." });
+            return;
+          }
+          const draft = await celtics!.service.getById(reviewDraftId!);
+          if (!draft) {
+            sendJson(response, 404, { error: "The saved Celtics draft was not found." });
+            return;
+          }
+          const current = await reviews.getByDraftId(reviewDraftId!);
+          const expectedRevision = revision === "none" ? null : revision;
+          if ((current?.revision ?? null) !== expectedRevision) {
+            sendJson(response, 409, { status: "conflict", review: current ?? null });
+            return;
+          }
+          if (isShuttingDown()) abort();
+          controller.signal.throwIfAborted();
+          directory = await mkdtemp(join(tmpdir(), "jarvis-celtics-photo-"));
+          const photoPath = join(directory, contentType === "image/png" ? "photo.png" : "photo.jpg");
+          await writeFile(photoPath, bytes, { mode: 0o600, flag: "wx" });
+          controller.signal.throwIfAborted();
+          const result = await renderer.renderForReview(reviewDraftId!, photoPath, expectedRevision, controller.signal);
+          if (!response.destroyed && !controller.signal.aborted) {
+            sendJson(response, result.status === "conflict" ? 409 : 200, result);
+          }
+        } catch {
+          if (!response.destroyed && !response.writableEnded) {
+            sendJson(response, isShuttingDown() ? 503 : 500, {
+              error: "Post preparation was not confirmed. Refresh the saved review before retrying; this request did not grant approval.",
+            });
+          }
+        } finally {
+          clearTimeout(uploadTimeout);
+          clearInterval(shutdownPoll);
+          request.removeListener("aborted", abort);
+          response.removeListener("close", disconnected);
+          if (directory) {
+            try { await rm(directory, { recursive: true, force: true }); }
+            catch { console.error("[celtics-render] Temporary photo cleanup could not be completed."); }
+          }
+          renderingPhoto = false;
+        }
         return;
       }
 

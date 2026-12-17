@@ -26,7 +26,8 @@ const savedGame = (id: string) => ({ id: `espn-${id}`, caption: "Verified <stron
 const initialReview = () => ({ draftId: "espn-123", imageSha256: "a".repeat(64), caption: "Snapshot <img> caption",
   revision: "b".repeat(64), updatedAt: "2026-12-17T12:00:00.000Z", status: "awaiting_review" });
 
-const harness = (settings: { review?: any; imageFails?: boolean; readFails?: boolean; drafts?: any[] } = {}) => {
+const harness = (settings: { review?: any; imageFails?: boolean; readFails?: boolean; drafts?: any[];
+  renderStatus?: number; waitForRender?: Promise<void> } = {}) => {
   const elements = new Map<string, Element>();
   const get = (id: string) => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id)!; };
   get("post-review-image").decode = async () => { if (settings.imageFails) throw new Error("Image unavailable"); };
@@ -43,7 +44,7 @@ const harness = (settings: { review?: any; imageFails?: boolean; readFails?: boo
   }
   const json = (status: number, data: unknown) => ({ status, ok: status >= 200 && status < 300, json: async () => structuredClone(data) });
   runInNewContext(readFileSync(new URL("../web/review-client.js", import.meta.url), "utf8"), {
-    document: { getElementById: get, createElement: () => new Element() }, URL: BrowserURL, AbortSignal,
+    document: { getElementById: get, createElement: () => new Element() }, URL: BrowserURL, AbortSignal, AbortController,
     window: { addEventListener: (event: string, callback: (event?: any) => void) => {
       if (event === "pagehide") pagehide = callback;
       if (event === "pageshow") pageshow = callback;
@@ -51,7 +52,13 @@ const harness = (settings: { review?: any; imageFails?: boolean; readFails?: boo
     fetch: async (path: string, options: any) => {
       calls.push({ path, options });
       if (options.method === "POST") {
-        const upload = path.endsWith("/image");
+        const rendering = path.endsWith("/render");
+        const upload = path.endsWith("/image") || rendering;
+        if (rendering) {
+          await settings.waitForRender;
+          if (options.signal.aborted) throw new Error("Request cancelled");
+          if (settings.renderStatus) return json(settings.renderStatus, { error: "Synthetic render failure" });
+        }
         const body = upload ? null : JSON.parse(options.body);
         const revision = upload ? options.headers["x-jarvis-review-revision"] : body.expectedRevision;
         if (revision !== (current?.revision ?? "none")) return json(409, { status: "conflict", review: current });
@@ -73,13 +80,119 @@ const harness = (settings: { review?: any; imageFails?: boolean; readFails?: boo
     },
   });
   const selectFile = (file = { name: "finished.png", type: "image/png", size: 100, hash: "a".repeat(64) }) => {
+    get("post-review-file").value = `C:\\fakepath\\${file.name}`;
     get("post-review-file").files = [file]; get("post-review-file").fire("change"); return file;
   };
-  return { get, calls, revoked, selectFile, current: () => current, set: (value: any) => { current = value; },
+  const selectPhoto = (photo = { name: "photo.jpg", type: "image/jpeg", size: 100, hash: "c".repeat(64) }) => {
+    get("post-review-photo").value = `C:\\fakepath\\${photo.name}`;
+    get("post-review-photo").files = [photo]; get("post-review-photo").fire("change"); return photo;
+  };
+  return { get, calls, revoked, selectFile, selectPhoto, current: () => current, set: (value: any) => { current = value; },
     loseReply: () => { lostReply = true; }, pagehide: () => pagehide?.(), pageshow: () => pageshow?.({ persisted: true }) };
 };
 const flush = async () => { for (let i = 0; i < 80; i++) await Promise.resolve(); };
 const posts = (h: ReturnType<typeof harness>) => h.calls.filter(call => call.options.method === "POST");
+
+test("valid selections keep their native filenames visible until cleared or replaced", async () => {
+  const h = harness(); await flush();
+  h.selectPhoto();
+  assert.equal(h.get("post-review-photo").value, "C:\\fakepath\\photo.jpg");
+  h.selectFile();
+  assert.equal(h.get("post-review-photo").value, "");
+  assert.equal(h.get("post-review-file").value, "C:\\fakepath\\finished.png");
+  h.selectPhoto();
+  assert.equal(h.get("post-review-file").value, "");
+  assert.equal(h.get("post-review-photo").value, "C:\\fakepath\\photo.jpg");
+  h.get("post-review-clear-photo").fire("click");
+  assert.equal(h.get("post-review-photo").value, "");
+});
+
+test("photo selection alone never uploads; preparation sends raw photo and leaves approval manual", async () => {
+  const h = harness(); await flush();
+  const selected = h.selectPhoto();
+  assert.equal(posts(h).length, 0);
+  assert.equal(h.get("post-review-prepare").disabled, false);
+  h.get("post-review-prepare").fire("click"); await flush();
+  assert.equal(posts(h).length, 1);
+  const call = posts(h)[0]!;
+  assert.equal(call.path, "/api/celtics/reviews/espn-123/render");
+  assert.equal(call.options.body, selected);
+  assert.equal(call.options.headers["Content-Type"], "image/jpeg");
+  assert.equal(call.options.headers["x-jarvis-review-revision"], "none");
+  assert.equal(h.current().status, "awaiting_review");
+  assert.equal(h.get("post-review-image").hidden, false);
+  assert.match(h.get("post-review-status").textContent, /Post prepared/);
+});
+
+test("staged photo blocks decisions and is mutually exclusive with finished PNG selection", async () => {
+  const h = harness({ review: initialReview() }); await flush();
+  h.selectFile(); h.selectPhoto();
+  assert.equal(h.get("post-review-import").disabled, true);
+  assert.equal(h.get("post-review-approve").disabled, true);
+  h.get("post-review-needs-review").fire("click"); await flush();
+  assert.equal(posts(h).length, 0);
+  h.selectFile();
+  assert.equal(h.get("post-review-prepare").disabled, true);
+  assert.equal(h.get("post-review-import").disabled, false);
+  h.selectPhoto(); h.get("post-review-clear-photo").fire("click");
+  assert.equal(h.get("post-review-approve").disabled, false);
+  assert.equal(h.get("post-review-prepare").disabled, true);
+});
+
+test("invalid photo types, mismatched MIME types, empty files and oversized files cannot render", async () => {
+  const h = harness(); await flush();
+  for (const file of [
+    { name: "photo.heic", type: "image/heic", size: 100 },
+    { name: "photo.png", type: "image/jpeg", size: 100 },
+    { name: "photo.jpg", type: "image/jpeg", size: 0 },
+    { name: "photo.jpg", type: "image/jpeg", size: 10_485_761 },
+  ]) {
+    h.selectPhoto({ ...file, hash: "c".repeat(64) });
+    assert.equal(h.get("post-review-prepare").disabled, true);
+    h.get("post-review-prepare").fire("click"); await flush();
+  }
+  assert.equal(posts(h).length, 0);
+});
+
+test("render sends current revision, recovers lost replies by GET and never repeats the POST", async () => {
+  const h = harness({ review: { ...initialReview(), status: "approved" } }); await flush();
+  h.selectPhoto(); h.loseReply();
+  h.get("post-review-prepare").fire("click"); await flush();
+  assert.equal(posts(h).length, 1);
+  assert.equal(posts(h)[0]!.options.headers["x-jarvis-review-revision"], initialReview().revision);
+  assert.equal(h.current().status, "awaiting_review");
+  assert.match(h.get("post-review-status").textContent, /outcome was not confirmed/);
+});
+
+test("render conflicts reload the latest review and failed preparation preserves it", async () => {
+  const h = harness({ review: initialReview() }); await flush();
+  h.selectPhoto();
+  h.set({ ...initialReview(), revision: "d".repeat(64), status: "approved" });
+  h.get("post-review-prepare").fire("click"); await flush();
+  assert.equal(posts(h).length, 1);
+  assert.equal(h.current().status, "approved");
+  assert.match(h.get("post-review-status").textContent, /changed on another device/);
+  const failed = harness({ review: initialReview(), renderStatus: 500 }); await flush();
+  failed.selectPhoto(); failed.get("post-review-prepare").fire("click"); await flush();
+  assert.equal(posts(failed).length, 1);
+  assert.deepEqual(failed.current(), initialReview());
+  assert.match(failed.get("post-review-status").textContent, /outcome was not confirmed/);
+});
+
+test("busy preparation blocks duplicate clicks; navigation aborts it and restored page reloads", async () => {
+  let finish!: () => void;
+  const h = harness({ waitForRender: new Promise<void>(resolve => { finish = resolve; }) }); await flush();
+  h.selectPhoto(); h.get("post-review-prepare").fire("click");
+  h.get("post-review-prepare").fire("click");
+  assert.equal(posts(h).length, 1);
+  assert.equal(h.get("post-review-draft").disabled, true);
+  h.pagehide();
+  assert.equal(posts(h)[0]!.options.signal.aborted, true);
+  finish(); await flush();
+  h.pageshow(); await flush();
+  assert.equal(h.current(), null);
+  assert.equal(h.get("post-review-prepare").disabled, true);
+});
 
 test("post review startup only reads; file selection alone cannot import or approve", async () => {
   const h = harness(); await flush();

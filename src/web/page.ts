@@ -36,7 +36,7 @@ export const renderWorkflowPage = (): string => {
       .note { font-size: .9rem; }
       #start-celtics { background: #a4e4bd; color: #102a1b; border-color: #a4e4bd; }
       #celtics-status { min-height: 3.2em; }
-      #post-review-draft, #post-review-file { display: block; width: 100%; max-width: 100%; margin: 8px 0 16px; font: inherit; }
+      #post-review-draft, #post-review-file, #post-review-photo { display: block; width: 100%; max-width: 100%; margin: 8px 0 16px; font: inherit; }
       #post-review-image { display: block; max-width: 100%; height: auto; border-radius: 8px; }
       #post-review-approve { background: #a4e4bd; color: #102a1b; border-color: #a4e4bd; }
       a { color: #97dcf0; overflow-wrap: anywhere; }
@@ -139,10 +139,19 @@ export const renderWorkflowPage = (): string => {
       </section>
       <section aria-labelledby="post-review-heading">
         <h2 id="post-review-heading">Celtics Hustle — finished post review</h2>
-        <p>Choose the saved game and import the finished 1080 × 1350 PNG exported from Canva. Review the image, saved caption, and source together on your Mac or iPhone.</p>
-        <p class="note">PNG import is manual in this version. Approval records your decision; it does not publish to Instagram. Check that the image's scores, opponent, and date match the selected game before approving.</p>
+        <p>Choose a saved game, then prepare a post with your game photo or import a finished Canva PNG. Review the image, saved caption, and source together on your Mac or iPhone.</p>
+        <p class="note">Approval records your decision; it does not publish to Instagram. Check that the image's scores, opponent, and date match the selected game before approving.</p>
         <label for="post-review-draft">Game to review</label>
         <select id="post-review-draft" disabled><option value="">Choose a saved game</option></select>
+        <h3>Prepare a post with your photo</h3>
+        <label for="post-review-photo">Game photo (PNG or JPEG, up to 10 MB)</label>
+        <input id="post-review-photo" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" disabled aria-describedby="post-review-photo-help">
+        <p id="post-review-photo-help" class="note">JARVIS adds the saved game's scores, opponent, and date using the approved scorecard. The photo is center-cropped without filters. Inspect the finished crop before approving. A changed post resets its decision to Awaiting review.</p>
+        <div class="controls">
+          <button id="post-review-prepare" type="button" disabled>Prepare post</button>
+          <button id="post-review-clear-photo" type="button" disabled>Clear selected photo</button>
+        </div>
+        <h3>Or import a finished Canva post</h3>
         <label for="post-review-file">Finished Canva post (PNG, up to 10 MB)</label>
         <input id="post-review-file" type="file" accept=".png,image/png" disabled aria-describedby="post-review-upload-help">
         <p id="post-review-upload-help" class="note">Importing a changed PNG or caption resets the post to Awaiting review. An identical import preserves its current decision. The saved caption comes from JARVIS's verified game draft.</p>

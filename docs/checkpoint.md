@@ -2,16 +2,16 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 41 complete: finished PNG import and persistent image/caption review with revision-protected approval on Mac and iPhone.
+Mark II, Milestone 42 complete: prepare a review-ready Celtics post on demand from a saved verified game and a supplied photo.
 
 ## Last completed step
 
-Mac/iPhone review, stale conflicts, replacement/reimport, restart, and recovery passed live. Root tests, TypeScript, JS syntax, and whitespace pass.
+Mac/iPhone live acceptance passed. Final checks: 793 Node tests, eight Python tests, TypeScript, client syntax, and whitespace all pass.
 
 ## Next small step
 
-Review, commit, and push Milestone 41; then choose the next step toward unattended post preparation. Canva PNG transfer is still manual.
+Review and commit Milestone 42, then agree on the next scope toward automated preparation. No watcher or photo discovery is implemented.
 
 ## Known blockers
 
-No known blockers for this scope. Game-end monitoring, photo selection, unattended Canva composition, and Instagram publishing are not implemented.
+No known blocker within the accepted on-demand scope. Mac must be awake and running JARVIS; photos are supplied and publishing stays manual.

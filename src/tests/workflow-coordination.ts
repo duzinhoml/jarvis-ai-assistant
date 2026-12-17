@@ -42,6 +42,7 @@ function harness(beforeVoicePost?: () => void | Promise<void>, scenario: {
   runInNewContext(serverSource, {
     module: serverModule, exports: serverModule.exports, URL, Buffer,
     require(name: string) {
+      if (name === "node:fs/promises" || name === "node:os" || name === "node:path") return {};
       if (name === "../workflows/sessionRequest.js") return { parseCodingSessionBody };
       if (name === "../workflows/handoffValidation.js") return { parseHandoffSaveBody };
       if (name === "./page.js") return { renderWorkflowPage: () => "Synthetic page" };

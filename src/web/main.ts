@@ -18,6 +18,7 @@ import { createConfiguredCanvaService } from "../canva/service.js";
 import { handleCanvaRequest } from "../canva/routes.js";
 import { loadWorkflowEnvironment } from "./environment.js";
 import { createCelticsPostReviewService } from "../celtics/reviewService.js";
+import { createCelticsRenderReviewService } from "../celtics/renderReviewService.js";
 
 loadWorkflowEnvironment();
 
@@ -33,6 +34,10 @@ const celticsReviewService = createCelticsPostReviewService(
   celticsPostImageDirectory,
   celticsService.getById,
 );
+const celticsRenderReviewService = createCelticsRenderReviewService({
+  getDraft: celticsService.getById,
+  importForReview: celticsReviewService.importForReview,
+});
 
 const celticsManager = createCelticsDraftRunManager(celticsService.run);
 const canvaService = createConfiguredCanvaService();
@@ -60,6 +65,7 @@ const server = createWorkflowServer(
     manager: celticsManager,
     service: celticsService,
     reviews: celticsReviewService,
+    renderer: celticsRenderReviewService,
   },
   { service: canvaService, handle: handleCanvaRequest },
 );

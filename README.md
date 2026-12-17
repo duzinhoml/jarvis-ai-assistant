@@ -409,6 +409,14 @@ PNG imports must decode successfully, pass checksum checks, and be 1080 × 1350 
 
 User-run acceptance passed import/approval and reload on Mac, shared review decisions on iPhone, stale-decision rejection, replacement resetting approval, identical reimport preserving approval, restart persistence, and service-down recovery. The full root test suite, TypeScript, JavaScript syntax, and whitespace checks passed. PNG transfer from Canva remains manual. There is no game-end watcher, automatic photo selection, unattended Canva preparation, or Instagram publishing. Store queues coordinate one JARVIS service instance; unused immutable image artifacts are retained rather than automatically deleted.
 
+### On-demand Post Preparation from a Supplied Photo (Milestone 42)
+
+In the finished-post review panel, choose a saved verified game, select a PNG or JPEG game photo (up to 10 MB), and click **Prepare post**. JARVIS renders a 1080 × 1350 composition using the approved Canva-exported artwork and fonts, Boston on the left, the opponent nickname, game date, and FINAL. Photos use a center-cover crop with no filters. The result enters the existing review flow; inspect it before choosing Approve post or Needs review. Finished Canva PNG import remains available.
+
+Install the dedicated Python runtime once using the [renderer setup instructions](src/celtics/renderer/README.md). Rendering uses the ignored `.venv/celtics-renderer` environment, not the temporary proof tools. The server accepts photo bytes rather than client-supplied filesystem paths, limits uploads and concurrency, removes temporary photos, and cancels work on disconnect or shutdown. Revision conflicts preserve the newer review. Uncertain outcomes reload saved state without automatically repeating preparation.
+
+Live acceptance passed preparation and artwork appearance, iPhone viewing, stale-decision protection across devices, damaged-photo failure followed by successful retry, visible selected filenames, and restart persistence. Root automated tests and separate Python worker checks cover validation, cancellation, timeout, cleanup, and recovery. This is on-demand local preparation while the Mac and JARVIS are running. Automatic game watching, photo discovery, filters, operation while the Mac sleeps, and Instagram publishing are not included. The unsuccessful browser-automation experiment was retired.
+
 ## Architecture
 
 JARVIS is being developed around several core responsibilities:

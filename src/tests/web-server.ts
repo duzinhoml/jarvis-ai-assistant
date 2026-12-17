@@ -40,6 +40,7 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false, remote
   runInNewContext(compiled, {
     module: moduleObject, exports: moduleObject.exports, URL, Buffer,
     require(name: string) {
+      if (name === "node:fs/promises" || name === "node:os" || name === "node:path") return {};
       if (name === "../workflows/sessionRequest.js") return { parseCodingSessionBody };
       if (name === "../workflows/handoffValidation.js") return { parseHandoffSaveBody };
       if (name === "./page.js") return { renderWorkflowPage };

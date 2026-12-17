@@ -42,7 +42,8 @@ function harness(active = false, remoteOrigin?: string, ipc: {
     getById: async () => { throw new Error("Unexpected draft lookup during startup"); },
   };
   let reviewConstructions = 0;
-  const reviewService = {};
+  const reviewService = { importForReview: () => { throw new Error("Unexpected review import at startup"); } };
+  const renderService = { renderForReview: () => { throw new Error("Unexpected rendering at startup"); } };
   const celticsManager = {
     getCurrentRun: () => ipc.celticsActive ? { id: "synthetic-celtics-run", status: "running" } : undefined,
     cancelRun: (id: string) => { celticsCancelled.push(id); return true; },
@@ -72,11 +73,12 @@ function harness(active = false, remoteOrigin?: string, ipc: {
     "../canva/routes.js": { handleCanvaRequest: async () => false },
     "./runManager.js": { createWorkflowRunManager(callback: typeof execute) { execute = callback; return manager; } },
     "./server.js": { createWorkflowServer(value: unknown, origin: string, closing: () => boolean, configuredRemote?: string, store?: unknown,
-      celtics?: { manager: unknown; service: unknown; reviews?: unknown }) {
+      celtics?: { manager: unknown; service: unknown; reviews?: unknown; renderer?: unknown }) {
       assert.equal(store, handoffStore);
       assert.equal(celtics?.manager, celticsManager);
       assert.equal(celtics?.service, celticsService);
       assert.equal(celtics?.reviews, reviewService);
+      assert.equal(celtics?.renderer, renderService);
       assert.equal(reviewConstructions, 1);
       assert.equal(configuredRemote, remoteOrigin);
       isShuttingDown = closing;
@@ -94,6 +96,11 @@ function harness(active = false, remoteOrigin?: string, ipc: {
       assert.equal(lookup, celticsService.getById);
       reviewConstructions++;
       return reviewService;
+    } },
+    "../celtics/renderReviewService.js": { createCelticsRenderReviewService(dependencies: { getDraft: unknown; importForReview: unknown }) {
+      assert.equal(dependencies.getDraft, celticsService.getById);
+      assert.equal(dependencies.importForReview, reviewService.importForReview);
+      return renderService;
     } },
     "../celtics/service.js": { createCelticsDraftService(path: string) {
       assert.equal(path, "/synthetic/celtics-drafts.json"); return celticsService;
