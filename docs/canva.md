@@ -74,7 +74,7 @@ design edits. Export links remain temporary in-memory references, not saved reco
 or approval evidence. User-run live checks passed export/preview/save at the target
 size with correct fields, crop and outlines, and cancellation followed by successful
 retry. All 20 editor tests, TypeScript, and bundle build passed. Automatic export
-delivery to JARVIS and an approval screen remain future work.
+delivery to JARVIS remains future work. Milestone 41 adds manual PNG import and review below.
 
 Canva Free does not include transparent-background export. Apply your selected photo and export the finished composition. No automatic photo retrieval, cloud watcher, scheduled checks, automatic export, or Instagram publishing is included. Vignette 50 and Natural Aero 40 are deferred by agreement; the background path applies no filters. The 7 MB input cap accommodates Canva's 10 MB base64 data-URL limit.
 
@@ -83,6 +83,50 @@ The SVG/PNG renderer is retired. Compatible version-2 drafts preserve validated 
 Run root `npm test`, TypeScript, and the editor package's separate TypeScript/tests. Current checks cover OAuth guards, safe routes, copy-only creation, no text mutations, reuse across restart, uncertain outcomes, legacy link preservation, imported-data validation, and position-based layer selection. Real Canva export appearance remains a live acceptance check.
 
 Official references: [Canva setup](https://www.canva.dev/docs/apps/quickstart/), [MCP access](https://www.canva.dev/docs/apps/mcp/access/), and [editor openDesign API](https://www.canva.dev/docs/apps/api/latest/design-open-design/).
+
+## Milestone 41: review the finished post in JARVIS
+
+After saving the exported Canva PNG, choose its saved game in **finished post
+review**, select the complete PNG (not the background-only photo), and press
+**Import finished PNG**. Opening the page and selecting a file do not upload or
+approve anything. The caption comes from the saved verified game, not upload input.
+Check the image, caption, and ESPN source together, then choose **Approve post**
+or **Needs review**. Both the Mac's local page and the configured private Tailscale
+page share these persisted decisions. A Canva connection is not needed to review.
+
+The server validates PNG size (10 MB maximum), signature, 1080 × 1350 dimensions,
+and decoding/checksums using pngjs. SHA-256 filenames identify exact uploaded
+bytes. Review metadata stores the image hash, caption snapshot, status, revision,
+and timestamp. A new image or caption resets the decision; unchanged reimports
+preserve it. Both replacement and decision writes require the shown revision.
+The user must verify that depicted scores, date, opponent, and game photo are
+appropriate; decoding is not an automated visual fact check.
+
+The browser loads the saved image before enabling approval; Needs review remains
+available when the image is unavailable. A selected replacement must be imported
+or cleared before deciding on the existing post. Conflicts reload the current
+review without applying the stale action. Lost write replies trigger reads,
+never automatic repeated uploads/decisions. Refresh failures disable decisions
+until saved state is loaded again. Preview object URLs are released on refresh
+or page exit, with a fresh load when returning through browser page caching.
+
+Runtime files remain Git-ignored:
+- `data/celtics-post-reviews.json`: validated version-1 review metadata.
+- `data/celtics-post-images/<sha256>.png`: immutable, validated PNG artifacts.
+
+Images are written completely before publication under their hash and are reused
+on identical imports. Corrupt existing artifacts are rejected, not overwritten.
+Review metadata saves use temporary-file replacement and a per-instance promise
+queue. This is not coordination across multiple independently running services.
+Old images and artifacts left after a conflict are retained; no automatic cleanup
+or deletion of approved material is implemented.
+
+Live acceptance passed Mac import/preview/caption/source/approval and refresh,
+iPhone shared decisions, stale-decision rejection, replacement resetting approval,
+identical reimport preserving it, restart persistence, and service-down recovery.
+The full root test suite, TypeScript, browser syntax, and whitespace checks passed.
+No Canva editor bundle changed in this milestone. Manual transfer remains required;
+there is no watcher, automatic photo choice, unattended composition, or publishing.
 
 ## Milestone 38: uploaded editor bundle
 

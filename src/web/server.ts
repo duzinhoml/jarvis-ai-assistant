@@ -17,6 +17,7 @@ import { parseHandoffSaveBody } from "../workflows/handoffValidation.js";
 import type { CodingSessionHandoffSaveRequest } from "../workflows/handoffTypes.js";
 import type { createCelticsDraftRunManager } from "../celtics/runManager.js";
 import type { createCelticsDraftService } from "../celtics/service.js";
+import type { createCelticsPostReviewService } from "../celtics/reviewService.js";
 import type { CanvaService } from "../canva/service.js";
 
 type CodingSessionHandoffStore = ReturnType<
@@ -28,6 +29,7 @@ type WorkflowRunManager = ReturnType<typeof createWorkflowRunManager>;
 type CelticsServerDependencies = {
   manager: ReturnType<typeof createCelticsDraftRunManager>;
   service: ReturnType<typeof createCelticsDraftService>;
+  reviews?: ReturnType<typeof createCelticsPostReviewService>;
 };
 
 const uuidPattern =
@@ -70,15 +72,17 @@ const sendJson = (
   response.end(JSON.stringify(body));
 };
 
-const readRequestBody = async (
+class RequestBodyTooLargeError extends Error {}
+
+const readRequestBytes = async (
   request: IncomingMessage,
   maxBytes: number = 2048,
-): Promise<string> => {
+): Promise<Buffer> => {
   let totalBytes: number = 0;
   let chunks: Buffer[] = [];
   let tooLarge: boolean = false;
 
-  return new Promise<string>((resolve, reject) => {
+  return new Promise<Buffer>((resolve, reject) => {
     request.on("data", (chunk: Buffer) => {
       if (tooLarge) return;
 
@@ -86,7 +90,11 @@ const readRequestBody = async (
       if (totalBytes > maxBytes) {
         tooLarge = true;
         chunks.length = 0;
-        reject(new Error(`The request body exceeds ${maxBytes} bytes.`));
+        reject(
+          new RequestBodyTooLargeError(
+            `The request body exceeds ${maxBytes} bytes.`,
+          ),
+        );
         return;
       }
 
@@ -95,7 +103,7 @@ const readRequestBody = async (
 
     request.on("end", () => {
       if (!tooLarge) {
-        resolve(Buffer.concat(chunks).toString("utf8"));
+        resolve(Buffer.concat(chunks));
       }
     });
 
@@ -109,6 +117,12 @@ const readRequestBody = async (
   });
 };
 
+const readRequestBody = async (
+  request: IncomingMessage,
+  maxBytes: number = 2048,
+): Promise<string> =>
+  (await readRequestBytes(request, maxBytes)).toString("utf8");
+
 export const createWorkflowServer = (
   manager: WorkflowRunManager,
   expectedOrigin: string,
@@ -116,7 +130,10 @@ export const createWorkflowServer = (
   remoteOrigin?: string,
   handoffStore?: CodingSessionHandoffStore,
   celtics?: CelticsServerDependencies,
-  canva?: { service: CanvaService; handle: typeof import("../canva/routes.js").handleCanvaRequest },
+  canva?: {
+    service: CanvaService;
+    handle: typeof import("../canva/routes.js").handleCanvaRequest;
+  },
 ) => {
   const originUrl = new URL(expectedOrigin);
 
@@ -229,12 +246,264 @@ export const createWorkflowServer = (
       response.setHeader("Content-Type", "text/javascript; charset=utf-8");
       response.setHeader("Cache-Control", "no-store");
       response.setHeader("X-Content-Type-Options", "nosniff");
-      response.end(readFileSync(new URL("./canva-client.js", import.meta.url), "utf8"));
+      response.end(
+        readFileSync(new URL("./canva-client.js", import.meta.url), "utf8"),
+      );
       return;
     }
 
-    if (canva && await canva.handle(request, response, expectedOrigin, canva.service,
-      celtics?.service.getById, readRequestBody, sendJson)) return;
+    if (request.method === "GET" && request.url === "/review-client.js") {
+      response.statusCode = 200;
+      response.setHeader("Content-Type", "text/javascript; charset=utf-8");
+      response.setHeader("Cache-Control", "no-store");
+      response.setHeader("X-Content-Type-Options", "nosniff");
+      response.end(readFileSync(new URL("./review-client.js", import.meta.url), "utf8"));
+      return;
+    }
+
+    if (
+      canva &&
+      (await canva.handle(
+        request,
+        response,
+        expectedOrigin,
+        canva.service,
+        celtics?.service.getById,
+        readRequestBody,
+        sendJson,
+      ))
+    )
+      return;
+
+    const reviewRoute = request.url?.match(
+      /^\/api\/celtics\/reviews(?:\/([^/]+)(?:\/(image|decision|images\/([^/]+)\.png))?)?$/,
+    );
+
+    if (reviewRoute) {
+      const reviewDraftId = reviewRoute[1];
+      const action = reviewRoute[2];
+      const imageSha256 = reviewRoute[3];
+      const readReview = request.method === "GET" && action === undefined;
+      const readImage = request.method === "GET" && imageSha256 !== undefined;
+      const uploadImage = request.method === "POST" && action === "image";
+      const decideReview = request.method === "POST" && action === "decision";
+
+      if (!readReview && !readImage && !uploadImage && !decideReview) {
+        sendJson(response, 404, { error: "Not found." });
+        return;
+      }
+      if (reviewDraftId !== undefined && !/^espn-[0-9]+$/.test(reviewDraftId)) {
+        sendJson(response, 400, { error: "The Celtics draft ID is invalid." });
+        return;
+      }
+      if (imageSha256 !== undefined && !/^[a-f0-9]{64}$/.test(imageSha256)) {
+        sendJson(response, 400, {
+          error: "The post image identifier is invalid.",
+        });
+        return;
+      }
+      const reviews = celtics?.reviews;
+      if (!reviews) {
+        sendJson(response, 503, {
+          error: "The Celtics post review service is unavailable.",
+        });
+        return;
+      }
+
+      if (readReview) {
+        try {
+          if (reviewDraftId === undefined) {
+            sendJson(response, 200, { reviews: await reviews.list() });
+          } else {
+            const draft = await celtics!.service.getById(reviewDraftId);
+            if (!draft) {
+              sendJson(response, 404, {
+                error: "The saved Celtics draft was not found.",
+              });
+              return;
+            }
+            sendJson(response, 200, {
+              review: (await reviews.getByDraftId(reviewDraftId)) ?? null,
+            });
+          }
+        } catch {
+          sendJson(response, 500, {
+            error: "The saved Celtics post reviews could not be loaded.",
+          });
+        }
+        return;
+      }
+
+      if (readImage) {
+        try {
+          const bytes = await reviews.getImageForReview(
+            reviewDraftId!,
+            imageSha256!,
+          );
+          if (!bytes) {
+            sendJson(response, 404, {
+              error: "The requested post image is unavailable.",
+            });
+            return;
+          }
+          response.statusCode = 200;
+          response.setHeader("Content-Type", "image/png");
+          response.setHeader("Content-Length", String(bytes.length));
+          response.setHeader("Cache-Control", "no-store");
+          response.setHeader("X-Content-Type-Options", "nosniff");
+          response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+          response.setHeader(
+            "Content-Disposition",
+            `inline; filename="${imageSha256}.png"`,
+          );
+          response.end(bytes);
+        } catch {
+          sendJson(response, 500, {
+            error:
+              "The saved post image could not be loaded. Import the PNG again before approving.",
+          });
+        }
+        return;
+      }
+
+      if (uploadImage) {
+        if (request.headers["content-type"] !== "image/png") {
+          sendJson(response, 415, {
+            error: "Upload the PNG file with Content-Type image/png.",
+          });
+          return;
+        }
+
+        const revision = request.headers["x-jarvis-review-revision"];
+        if (
+          typeof revision !== "string" ||
+          (revision !== "none" && !/^[a-f0-9]{64}$/.test(revision))
+        ) {
+          sendJson(response, 400, {
+            error:
+              "The current review revision is required before importing a PNG.",
+          });
+          return;
+        }
+        let bytes: Buffer;
+        try {
+          bytes = await readRequestBytes(request, 10_485_760);
+        } catch (error) {
+          sendJson(
+            response,
+            error instanceof RequestBodyTooLargeError ? 413 : 400,
+            { error: "The PNG upload could not be read or exceeded 10 MB." },
+          );
+          return;
+        }
+        if (!bytes.length) {
+          sendJson(response, 400, {
+            error: "Choose a PNG no larger than 10 MB.",
+          });
+          return;
+        }
+        if (isShuttingDown()) {
+          sendJson(response, 503, {
+            error: "The workflow server is shutting down.",
+          });
+          return;
+        }
+        try {
+          const draft = await celtics!.service.getById(reviewDraftId!);
+          if (!draft) {
+            sendJson(response, 404, {
+              error: "The saved Celtics draft was not found.",
+            });
+            return;
+          }
+          if (isShuttingDown()) {
+            sendJson(response, 503, {
+              error: "The workflow server is shutting down.",
+            });
+            return;
+          }
+          const result = await reviews.importForReview(
+            reviewDraftId!,
+            bytes,
+            revision === "none" ? null : revision,
+          );
+          sendJson(response, result.status === "conflict" ? 409 : 200, result);
+        } catch (error) {
+          const allowedMessages = [
+            "Choose a PNG no larger than 10 MB.",
+            "Choose a 1080 × 1350 PNG exported from your Celtics scorecard.",
+            "The PNG is damaged or incomplete. Export it again from Canva.",
+          ];
+          const message =
+            typeof error === "object" &&
+            error !== null &&
+            "message" in error &&
+            typeof error.message === "string"
+              ? error.message
+              : "";
+          const invalidImage = allowedMessages.includes(message);
+          sendJson(response, invalidImage ? 400 : 500, {
+            error: invalidImage
+              ? message
+              : "The PNG import was not confirmed. Refresh the saved review before retrying; no approval was granted by this request.",
+          });
+        }
+        return;
+      }
+
+      if (decideReview) {
+        let body: Record<string, unknown>;
+        try {
+          const input: unknown = JSON.parse(
+            await readRequestBody(request, 1024),
+          );
+          if (!input || typeof input !== "object" || Array.isArray(input))
+            throw new Error();
+          body = input as Record<string, unknown>;
+          if (
+            Object.keys(body).length !== 2 ||
+            (body.status !== "approved" && body.status !== "needs_review") ||
+            typeof body.expectedRevision !== "string" ||
+            !/^[a-f0-9]{64}$/.test(body.expectedRevision)
+          )
+            throw new Error();
+        } catch {
+          sendJson(response, 400, {
+            error:
+              "Supply only an approved or needs_review decision and the current expectedRevision.",
+          });
+          return;
+        }
+        if (isShuttingDown()) {
+          sendJson(response, 503, {
+            error: "The workflow server is shutting down.",
+          });
+          return;
+        }
+        try {
+          const result = await reviews.decideReview({
+            draftId: reviewDraftId!,
+            status: body.status as "approved" | "needs_review",
+            expectedRevision: body.expectedRevision as string,
+          });
+          sendJson(
+            response,
+            result.status === "not_found"
+              ? 404
+              : result.status === "conflict"
+                ? 409
+                : 200,
+            result,
+          );
+        } catch {
+          sendJson(response, 500, {
+            error:
+              "The review decision was not confirmed. Refresh the review and check its image before retrying.",
+          });
+        }
+        return;
+      }
+    }
 
     if (request.method === "GET" && request.url === "/api/run") {
       sendJson(response, 200, {

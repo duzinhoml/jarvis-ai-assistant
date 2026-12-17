@@ -2,16 +2,16 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 40 complete: export a finished Celtics PNG through the Canva app, with a preview and explicit save/open action.
+Mark II, Milestone 41 complete: finished PNG import and persistent image/caption review with revision-protected approval on Mac and iPhone.
 
 ## Last completed step
 
-PNG export/preview/save and cancellation/retry passed live. Fields, crop, outlines, and 1080 × 1350 passed. Twenty editor tests, types, and build pass.
+Mac/iPhone review, stale conflicts, replacement/reimport, restart, and recovery passed live. Root tests, TypeScript, JS syntax, and whitespace pass.
 
 ## Next small step
 
-Review, commit, and push Milestone 40, then choose the next step toward a post ready for approval in JARVIS.
+Review, commit, and push Milestone 41; then choose the next step toward unattended post preparation. Canva PNG transfer is still manual.
 
 ## Known blockers
 
-No known blockers for this scope. Export dialog and browser saving remain manual. No JARVIS export receipt, approval screen, or publishing exists.
+No known blockers for this scope. Game-end monitoring, photo selection, unattended Canva composition, and Instagram publishing are not implemented.

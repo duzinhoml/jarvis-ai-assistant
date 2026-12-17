@@ -19,10 +19,12 @@
     "kokoro-js": "^1.2.1",
     "ollama": "^0.6.4",
     "openai": "^6.49.0",
+    "pngjs": "^7.0.0",
     "serialport": "^13.0.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
+    "@types/pngjs": "^6.0.5",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }

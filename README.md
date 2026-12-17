@@ -393,13 +393,21 @@ Build from `apps/canva-editor` using Node 22/24/26 and `npm run build`, then upl
 
 The Canva editor now previews a selected local JPG/PNG (up to 7 MB) and explicitly uploads/applies it as the page background. It checks the imported game's placeholder or filled scorecard before upload and rechecks the page before changing only its background media. Text effects and foreground artwork remain intact. Live checks passed placement/export, replacing an existing photo, and failed-upload recovery after reconnecting. Thirteen editor tests and TypeScript passed.
 
-Photos are supplied by the user, filters are deferred, crop review and PNG export remain manual. Automatic photo discovery, unattended composition, and an approval screen in JARVIS are future work.
+Photos are supplied by the user, filters are deferred, crop review and PNG export remain manual. Automatic photo discovery and unattended composition remain future work. Milestone 41 adds finished-post review in JARVIS.
 
 ### Finished Post PNG Export (Milestone 40)
 
 JARVIS Celtics can now open Canva's PNG export flow after checking a single filled scorecard and photo background. The exported snapshot is previewed and checked for 1080 × 1350 dimensions before an explicit open/save action becomes available. Live checks passed export, saving, field/crop/outline appearance, and cancellation followed by successful retry. All 20 editor tests, TypeScript, and the bundle build passed.
 
 Canva's dialog still requires confirmation at 1×, and the browser may require saving the opened PNG. The app does not infer download success or approval, send the PNG back to JARVIS, or publish to Instagram. Export again after subsequent design edits.
+
+### Finished Post Review on Mac and iPhone (Milestone 41)
+
+Import a finished Canva PNG for a saved verified game in the browser's **Celtics Hustle — finished post review** panel. JARVIS displays the image, a snapshot of the saved caption, and its game source. Approve post and Needs review save a decision shared across the Mac and the configured private Tailscale page on iPhone. Approval does not publish to Instagram.
+
+PNG imports must decode successfully, pass checksum checks, and be 1080 × 1350 and no larger than 10 MB. Images are stored by SHA-256 under ignored `data/celtics-post-images/`; review metadata is in ignored `data/celtics-post-reviews.json`. Changed images or captions reset approval to Awaiting review; identical imports retain the decision. Revision checks reject stale changes from another device. Missing or unreadable images block approval but still allow Needs review. The image's depicted facts and photo identity are checked by the reviewer, not inferred from the filename or PNG validation.
+
+User-run acceptance passed import/approval and reload on Mac, shared review decisions on iPhone, stale-decision rejection, replacement resetting approval, identical reimport preserving approval, restart persistence, and service-down recovery. The full root test suite, TypeScript, JavaScript syntax, and whitespace checks passed. PNG transfer from Canva remains manual. There is no game-end watcher, automatic photo selection, unattended Canva preparation, or Instagram publishing. Store queues coordinate one JARVIS service instance; unused immutable image artifacts are retained rather than automatically deleted.
 
 ## Architecture
 
@@ -508,6 +516,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Build and upload the Canva editor bundle so normal scorecard editing no longer needs a local port-8080 server (Milestone 38).
 - [x] Apply an approved unfiltered game photo behind the Canva scorecard, with replacement and upload-failure recovery (Milestone 39).
 - [x] Export a finished PNG through the Canva app with a dimension-checked preview and explicit open/save action (Milestone 40).
+- [x] Import and review finished PNG posts on Mac/iPhone, with persistent decisions and stale-revision protection (Milestone 41).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 

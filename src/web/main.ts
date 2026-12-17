@@ -8,11 +8,16 @@ import {
 import { codingSessionHandoffPath } from "../workflows/config.js";
 import { createCodingSessionHandoffStore } from "../workflows/handoffStore.js";
 import { createCelticsDraftService } from "../celtics/service.js";
-import { celticsDraftFilePath } from "../celtics/config.js";
+import {
+  celticsDraftFilePath,
+  celticsPostReviewFilePath,
+  celticsPostImageDirectory,
+} from "../celtics/config.js";
 import { createCelticsDraftRunManager } from "../celtics/runManager.js";
 import { createConfiguredCanvaService } from "../canva/service.js";
 import { handleCanvaRequest } from "../canva/routes.js";
 import { loadWorkflowEnvironment } from "./environment.js";
+import { createCelticsPostReviewService } from "../celtics/reviewService.js";
 
 loadWorkflowEnvironment();
 
@@ -23,6 +28,11 @@ const remoteOrigin = process.argv[2];
 const handoffStore = createCodingSessionHandoffStore(codingSessionHandoffPath);
 
 const celticsService = createCelticsDraftService(celticsDraftFilePath);
+const celticsReviewService = createCelticsPostReviewService(
+  celticsPostReviewFilePath,
+  celticsPostImageDirectory,
+  celticsService.getById,
+);
 
 const celticsManager = createCelticsDraftRunManager(celticsService.run);
 const canvaService = createConfiguredCanvaService();
@@ -46,7 +56,11 @@ const server = createWorkflowServer(
   () => shuttingDown,
   remoteOrigin,
   handoffStore,
-  { manager: celticsManager, service: celticsService },
+  {
+    manager: celticsManager,
+    service: celticsService,
+    reviews: celticsReviewService,
+  },
   { service: canvaService, handle: handleCanvaRequest },
 );
 

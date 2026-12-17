@@ -36,6 +36,9 @@ export const renderWorkflowPage = (): string => {
       .note { font-size: .9rem; }
       #start-celtics { background: #a4e4bd; color: #102a1b; border-color: #a4e4bd; }
       #celtics-status { min-height: 3.2em; }
+      #post-review-draft, #post-review-file { display: block; width: 100%; max-width: 100%; margin: 8px 0 16px; font: inherit; }
+      #post-review-image { display: block; max-width: 100%; height: auto; border-radius: 8px; }
+      #post-review-approve { background: #a4e4bd; color: #102a1b; border-color: #a4e4bd; }
       a { color: #97dcf0; overflow-wrap: anywhere; }
       a:focus-visible { outline: 3px solid #fff; outline-offset: 4px; }
       @media (max-width: 480px) {
@@ -46,6 +49,7 @@ export const renderWorkflowPage = (): string => {
     </style>
     <script src="/client.js" defer></script>
     <script src="/canva-client.js" defer></script>
+    <script src="/review-client.js" defer></script>
   </head>
   <body>
     <main>
@@ -132,6 +136,37 @@ export const renderWorkflowPage = (): string => {
         <p class="note">The scorecard displays FINAL for every completed game, including overtime. Verified overtime information remains in the game facts and caption.</p>
         <p><a id="canva-open" target="_blank" rel="noopener noreferrer" hidden>Open the separate Canva copy</a></p>
         <p class="note">One copy reservation per game is kept across restarts. An uncertain result requires manual review instead of another automatic copy. Nothing is posted to Instagram.</p>
+      </section>
+      <section aria-labelledby="post-review-heading">
+        <h2 id="post-review-heading">Celtics Hustle — finished post review</h2>
+        <p>Choose the saved game and import the finished 1080 × 1350 PNG exported from Canva. Review the image, saved caption, and source together on your Mac or iPhone.</p>
+        <p class="note">PNG import is manual in this version. Approval records your decision; it does not publish to Instagram. Check that the image's scores, opponent, and date match the selected game before approving.</p>
+        <label for="post-review-draft">Game to review</label>
+        <select id="post-review-draft" disabled><option value="">Choose a saved game</option></select>
+        <label for="post-review-file">Finished Canva post (PNG, up to 10 MB)</label>
+        <input id="post-review-file" type="file" accept=".png,image/png" disabled aria-describedby="post-review-upload-help">
+        <p id="post-review-upload-help" class="note">Importing a changed PNG or caption resets the post to Awaiting review. An identical import preserves its current decision. The saved caption comes from JARVIS's verified game draft.</p>
+        <div class="controls">
+          <button id="post-review-import" type="button" disabled>Import finished PNG</button>
+          <button id="post-review-clear-file" type="button" disabled>Clear selected PNG</button>
+          <button id="post-review-refresh" type="button" disabled>Refresh post review</button>
+        </div>
+        <p id="post-review-status" role="status" aria-live="polite" aria-atomic="true">Post review controls are not connected yet.</p>
+        <div id="post-review-result" hidden>
+          <h3 id="post-review-game"></h3>
+          <p id="post-review-decision"></p>
+          <p id="post-review-updated" class="note"></p>
+          <img id="post-review-image" alt="Saved Celtics Hustle post for review" width="1080" height="1350" hidden>
+          <p id="post-review-image-status" class="note" role="status"></p>
+          <h3>Caption for this post</h3>
+          <pre id="post-review-caption"></pre>
+          <p><a id="post-review-source" target="_blank" rel="noopener noreferrer" hidden>View verified game source on ESPN</a></p>
+          <p class="note">Approve only after checking the complete image and caption. If another device changes this review, refresh before making a new decision.</p>
+          <div class="controls">
+            <button id="post-review-approve" type="button" disabled>Approve post</button>
+            <button id="post-review-needs-review" type="button" disabled>Needs review</button>
+          </div>
+        </div>
       </section>
     </main>
   </body>

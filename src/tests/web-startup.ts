@@ -37,7 +37,12 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   const config = {};
   const dependencies = {};
   const handoffStore = { load: ipc.loadHandoff ?? (async () => null), save: async () => { throw new Error("Unexpected save"); } };
-  const celticsService = { run: async () => { celticsExecutions++; throw new Error("Unexpected Celtics execution"); } };
+  const celticsService = {
+    run: async () => { celticsExecutions++; throw new Error("Unexpected Celtics execution"); },
+    getById: async () => { throw new Error("Unexpected draft lookup during startup"); },
+  };
+  let reviewConstructions = 0;
+  const reviewService = {};
   const celticsManager = {
     getCurrentRun: () => ipc.celticsActive ? { id: "synthetic-celtics-run", status: "running" } : undefined,
     cancelRun: (id: string) => { celticsCancelled.push(id); return true; },
@@ -67,16 +72,29 @@ function harness(active = false, remoteOrigin?: string, ipc: {
     "../canva/routes.js": { handleCanvaRequest: async () => false },
     "./runManager.js": { createWorkflowRunManager(callback: typeof execute) { execute = callback; return manager; } },
     "./server.js": { createWorkflowServer(value: unknown, origin: string, closing: () => boolean, configuredRemote?: string, store?: unknown,
-      celtics?: { manager: unknown; service: unknown }) {
+      celtics?: { manager: unknown; service: unknown; reviews?: unknown }) {
       assert.equal(store, handoffStore);
       assert.equal(celtics?.manager, celticsManager);
       assert.equal(celtics?.service, celticsService);
+      assert.equal(celtics?.reviews, reviewService);
+      assert.equal(reviewConstructions, 1);
       assert.equal(configuredRemote, remoteOrigin);
       isShuttingDown = closing;
       assert.equal(value, manager); assert.equal(origin, "http://127.0.0.1:3210"); return server;
     } },
     "../workflows/config.js": { codingSessionHandoffPath: "/synthetic/handoff.json" },
-    "../celtics/config.js": { celticsDraftFilePath: "/synthetic/celtics-drafts.json" },
+    "../celtics/config.js": {
+      celticsDraftFilePath: "/synthetic/celtics-drafts.json",
+      celticsPostReviewFilePath: "/synthetic/celtics-post-reviews.json",
+      celticsPostImageDirectory: "/synthetic/celtics-post-images",
+    },
+    "../celtics/reviewService.js": { createCelticsPostReviewService(path: string, directory: string, lookup: unknown) {
+      assert.equal(path, "/synthetic/celtics-post-reviews.json");
+      assert.equal(directory, "/synthetic/celtics-post-images");
+      assert.equal(lookup, celticsService.getById);
+      reviewConstructions++;
+      return reviewService;
+    } },
     "../celtics/service.js": { createCelticsDraftService(path: string) {
       assert.equal(path, "/synthetic/celtics-drafts.json"); return celticsService;
     } },
