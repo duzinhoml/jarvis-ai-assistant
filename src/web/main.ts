@@ -19,6 +19,12 @@ import { handleCanvaRequest } from "../canva/routes.js";
 import { loadWorkflowEnvironment } from "./environment.js";
 import { createCelticsPostReviewService } from "../celtics/reviewService.js";
 import { createCelticsRenderReviewService } from "../celtics/renderReviewService.js";
+import { createInstagramPhotoSource } from "../instagram/photoSource.js";
+import { createCelticsPhotoService } from "../celtics/photoService.js";
+import { createCelticsPhotoPreviewCache } from "../celtics/photoPreviewCache.js";
+import { createCelticsPhotoPreviewService } from "../celtics/photoPreviewService.js";
+import { downloadInstagramPhoto } from "../instagram/photoDownload.js";
+import { decodeCelticsPhoto } from "../celtics/photoDecode.js";
 
 loadWorkflowEnvironment();
 
@@ -29,6 +35,23 @@ const remoteOrigin = process.argv[2];
 const handoffStore = createCodingSessionHandoffStore(codingSessionHandoffPath);
 
 const celticsService = createCelticsDraftService(celticsDraftFilePath);
+const instagramPhotoSource = createInstagramPhotoSource(
+  process.env.INSTAGRAM_ACCESS_TOKEN,
+);
+
+const celticsPhotoService = createCelticsPhotoService({
+  getDraft: celticsService.getById,
+  fetchPhotos: instagramPhotoSource.fetchPhotos,
+});
+
+const celticsPhotoPreviewCache = createCelticsPhotoPreviewCache();
+const celticsPhotoPreviewService = createCelticsPhotoPreviewService({
+  lookup: celticsPhotoService,
+  cache: celticsPhotoPreviewCache,
+  download: downloadInstagramPhoto,
+  decode: decodeCelticsPhoto,
+});
+
 const celticsReviewService = createCelticsPostReviewService(
   celticsPostReviewFilePath,
   celticsPostImageDirectory,
@@ -40,6 +63,7 @@ const celticsRenderReviewService = createCelticsRenderReviewService({
 });
 
 const celticsManager = createCelticsDraftRunManager(celticsService.run);
+
 const canvaService = createConfiguredCanvaService();
 
 const manager = createWorkflowRunManager(async (signal, request) => {
@@ -66,6 +90,11 @@ const server = createWorkflowServer(
     service: celticsService,
     reviews: celticsReviewService,
     renderer: celticsRenderReviewService,
+    photos: {
+      lookup: celticsPhotoService,
+      previews: celticsPhotoPreviewService,
+      cache: celticsPhotoPreviewCache,
+    },
   },
   { service: canvaService, handle: handleCanvaRequest },
 );

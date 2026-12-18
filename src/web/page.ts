@@ -143,6 +143,11 @@ export const renderWorkflowPage = (): string => {
         <p class="note">Approval records your decision; it does not publish to Instagram. Check that the image's scores, opponent, and date match the selected game before approving.</p>
         <label for="post-review-draft">Game to review</label>
         <select id="post-review-draft" disabled><option value="">Choose a saved game</option></select>
+        <h3>Find a photo from @celtics</h3>
+        <p class="note">Find recent photos posted during this game's time window. Timing and captions are clues, not confirmation: check the photo and original post before selecting it. You can always upload your own photo below.</p>
+        <button id="post-review-find-photos" type="button" disabled>Find photos</button>
+        <p id="post-review-photo-search-status" role="status" aria-live="polite">Photo suggestions are not connected yet.</p>
+        <div id="post-review-photo-suggestions"></div>
         <h3>Prepare a post with your photo</h3>
         <label for="post-review-photo">Game photo (PNG or JPEG, up to 10 MB)</label>
         <input id="post-review-photo" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" disabled aria-describedby="post-review-photo-help">

@@ -26,6 +26,7 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   const calls = { close: 0, forceClose: 0, execute: 0, environmentLoads: 0 };
   const preparations: { request: CodingSessionRequest | undefined; handoff: CodingSessionHandoff | null | undefined }[] = [];
   const processMock = { argv: ["node", "synthetic-main.ts", ...(remoteOrigin === undefined ? [] : [remoteOrigin])],
+    env: { INSTAGRAM_ACCESS_TOKEN: "synthetic-test-token" },
     connected: ipc.enabled === true,
     send: ipc.enabled ? (message: unknown, callback: (error: Error | null) => void) => {
       notifications.push(structuredClone(message)); callback(ipc.sendError ?? null);
@@ -44,6 +45,11 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   let reviewConstructions = 0;
   const reviewService = { importForReview: () => { throw new Error("Unexpected review import at startup"); } };
   const renderService = { renderForReview: () => { throw new Error("Unexpected rendering at startup"); } };
+  const unexpectedPhotoWork = () => { throw new Error("Unexpected photo work at startup"); };
+  const photoSource = { fetchPhotos: unexpectedPhotoWork };
+  const photoLookup = { findForDraft: unexpectedPhotoWork };
+  const photoCache = { add: unexpectedPhotoWork, get: unexpectedPhotoWork, list: unexpectedPhotoWork };
+  const photoPreviews = { prepareForDraft: unexpectedPhotoWork };
   const celticsManager = {
     getCurrentRun: () => ipc.celticsActive ? { id: "synthetic-celtics-run", status: "running" } : undefined,
     cancelRun: (id: string) => { celticsCancelled.push(id); return true; },
@@ -65,6 +71,26 @@ function harness(active = false, remoteOrigin?: string, ipc: {
     cancelRun: (id: string) => { cancelled.push(id); return true; },
   };
   const imports: Record<string, unknown> = {
+    "../instagram/photoSource.js": { createInstagramPhotoSource(token: string) {
+      assert.equal(calls.environmentLoads, 1);
+      assert.equal(token, "synthetic-test-token");
+      return photoSource;
+    } },
+    "../celtics/photoService.js": { createCelticsPhotoService(deps: { getDraft: unknown; fetchPhotos: unknown }) {
+      assert.equal(deps.getDraft, celticsService.getById);
+      assert.equal(deps.fetchPhotos, photoSource.fetchPhotos);
+      return photoLookup;
+    } },
+    "../celtics/photoPreviewCache.js": { createCelticsPhotoPreviewCache: () => photoCache },
+    "../instagram/photoDownload.js": { downloadInstagramPhoto: unexpectedPhotoWork },
+    "../celtics/photoDecode.js": { decodeCelticsPhoto: unexpectedPhotoWork },
+    "../celtics/photoPreviewService.js": { createCelticsPhotoPreviewService(deps: { lookup: unknown; cache: unknown; download: unknown; decode: unknown }) {
+      assert.equal(deps.lookup, photoLookup);
+      assert.equal(deps.cache, photoCache);
+      assert.equal(deps.download, unexpectedPhotoWork);
+      assert.equal(deps.decode, unexpectedPhotoWork);
+      return photoPreviews;
+    } },
     "./environment.js": { loadWorkflowEnvironment: () => { calls.environmentLoads++; } },
     "../canva/service.js": { createConfiguredCanvaService: () => {
       assert.equal(calls.environmentLoads, 1, "Load runtime configuration before constructing Canva services");
@@ -73,12 +99,16 @@ function harness(active = false, remoteOrigin?: string, ipc: {
     "../canva/routes.js": { handleCanvaRequest: async () => false },
     "./runManager.js": { createWorkflowRunManager(callback: typeof execute) { execute = callback; return manager; } },
     "./server.js": { createWorkflowServer(value: unknown, origin: string, closing: () => boolean, configuredRemote?: string, store?: unknown,
-      celtics?: { manager: unknown; service: unknown; reviews?: unknown; renderer?: unknown }) {
+      celtics?: { manager: unknown; service: unknown; reviews?: unknown; renderer?: unknown;
+        photos?: { lookup: unknown; previews: unknown; cache: unknown } }) {
       assert.equal(store, handoffStore);
       assert.equal(celtics?.manager, celticsManager);
       assert.equal(celtics?.service, celticsService);
       assert.equal(celtics?.reviews, reviewService);
       assert.equal(celtics?.renderer, renderService);
+      assert.equal(celtics?.photos?.lookup, photoLookup);
+      assert.equal(celtics?.photos?.previews, photoPreviews);
+      assert.equal(celtics?.photos?.cache, photoCache);
       assert.equal(reviewConstructions, 1);
       assert.equal(configuredRemote, remoteOrigin);
       isShuttingDown = closing;

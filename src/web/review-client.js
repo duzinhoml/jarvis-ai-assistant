@@ -20,16 +20,25 @@
   const photoInput = byId("post-review-photo");
   const prepareButton = byId("post-review-prepare");
   const clearPhotoButton = byId("post-review-clear-photo");
+  const findPhotosButton = byId("post-review-find-photos");
+  const photoSearchStatus = byId("post-review-photo-search-status");
+  const photoSuggestions = byId("post-review-photo-suggestions");
 
   let draft = null;
   let review;
   let file = null;
   let photo = null;
+  let selectedPhotoPreview = null;
   let busy = false;
   let version = 0;
   let imageReady = false;
   let imageUrl;
   let prepareController;
+  let photoController;
+  const suggestions = [];
+  const previewUrls = new Set();
+  const loadedPreviews = new Map();
+  let previewBytes = 0;
 
   const idPattern = /^espn-[0-9]+$/;
   const hashPattern = /^[a-f0-9]{64}$/;
@@ -46,12 +55,32 @@
     importButton.disabled = busy || !file || !draft || review === undefined;
     clearFileButton.disabled = busy || !file;
     approveButton.disabled =
-      busy || !review || !imageReady || Boolean(file) || Boolean(photo);
+      busy ||
+      !review ||
+      !imageReady ||
+      Boolean(file) ||
+      Boolean(photo) ||
+      Boolean(selectedPhotoPreview);
     needsReviewButton.disabled =
-      busy || !review || Boolean(file) || Boolean(photo);
+      busy ||
+      !review ||
+      Boolean(file) ||
+      Boolean(photo) ||
+      Boolean(selectedPhotoPreview);
     photoInput.disabled = busy || !draft || review === undefined;
-    prepareButton.disabled = busy || !draft || review === undefined || !photo;
-    clearPhotoButton.disabled = busy || !photo;
+    prepareButton.disabled = busy || !draft || review === undefined || (!photo && !selectedPhotoPreview);
+    clearPhotoButton.disabled = busy || (!photo && !selectedPhotoPreview);
+    findPhotosButton.disabled = busy || !draft || review === undefined;
+
+    const buttons = photoSuggestions.querySelectorAll("button");
+    for (const button of buttons) {
+      button.disabled = busy || button.dataset.loaded === "true";
+      if (button.dataset.previewId) {
+        const selected = selectedPhotoPreview?.preview.id === button.dataset.previewId;
+        button.textContent = selected ? "Photo selected" : "Use this photo";
+        button.setAttribute("aria-pressed", String(selected));
+      }
+    }
   };
 
   const clearImage = () => {
@@ -70,7 +99,55 @@
 
   const clearPhoto = () => {
     photo = null;
+    selectedPhotoPreview = null;
     photoInput.value = "";
+  };
+
+  const clearSuggestions = () => {
+    for (const url of previewUrls) {
+      URL.revokeObjectURL(url);
+    }
+
+    selectedPhotoPreview = null;
+    loadedPreviews.clear();
+    previewBytes = 0;
+    previewUrls.clear();
+    suggestions.length = 0;
+    photoSuggestions.replaceChildren();
+    photoSearchStatus.textContent =
+      "Press Find photos to look for recent @celtics photos for this game. Nothing is selected automatically.";
+  };
+
+  const renderSuggestions = () => {
+    photoSuggestions.replaceChildren();
+
+    for (const suggestion of suggestions) {
+      const container = document.createElement("article");
+
+      const date = document.createElement("p");
+      date.textContent = new Date(suggestion.postedAt).toLocaleString();
+
+      const paragraph = document.createElement("p");
+      paragraph.textContent = suggestion.caption;
+
+      const link = document.createElement("a");
+      link.textContent = "View original @celtics post";
+      link.href = suggestion.sourceUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+
+      const previewButton = document.createElement("button");
+      previewButton.type = "button";
+      previewButton.textContent = "Load photo preview";
+      previewButton.dataset.photoId = suggestion.id;
+
+      previewButton.addEventListener("click", () => {
+        void loadPhotoPreview(suggestion, container, previewButton);
+      });
+
+      container.append(date, paragraph, link, previewButton);
+      photoSuggestions.append(container);
+    }
   };
 
   const fetchResponse = (path, options = {}, timeoutMs = 30_000) =>
@@ -142,6 +219,186 @@
     return value;
   };
 
+  const readSuggestion = (value, draftId) => {
+    if (
+      !value ||
+      typeof value.id !== "string" ||
+      !value.id.match(/^\d+$/) ||
+      value.draftId !== draftId ||
+      typeof value.sourceUrl !== "string" ||
+      !value.sourceUrl.match(
+        /^https:\/\/www\.instagram\.com\/p\/[A-Za-z0-9_-]+\/$/,
+      ) ||
+      typeof value.postedAt !== "string" ||
+      !Number.isFinite(Date.parse(value.postedAt)) ||
+      typeof value.caption !== "string" ||
+      value.caption.length > 10_000 ||
+      typeof value.opponentMentioned !== "boolean"
+    ) {
+      throw new Error("Invalid photo suggestion.");
+    }
+
+    return value;
+  };
+
+  const readPhotoPreview = (value, draftId) => {
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+    if (!value || typeof value.id !== "string" || !uuidRegex.test(value.id)) {
+      throw new Error("Invalid photo preview.");
+    }
+
+    readSuggestion({ ...value, id: "0" }, draftId);
+
+    const { width, height } = value;
+
+    if (
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      width <= 0 ||
+      height <= 0 ||
+      width > 16_384 ||
+      height > 16_384 ||
+      width * height > 40_000_000
+    ) {
+      throw new Error("Invalid photo preview.");
+    }
+
+    return value;
+  };
+
+  const loadPhotoPreview = async (suggestion, container, button) => {
+    if (
+      busy ||
+      !draft ||
+      review === undefined ||
+      suggestion.draftId !== draft.id ||
+      button.dataset.loaded === "true"
+    ) {
+      return;
+    }
+
+    if (loadedPreviews.size >= 8) {
+      photoSearchStatus.textContent = "Eight previews are loaded. Use Find photos to clear them before loading more.";
+      return;
+    }
+    const draftId = draft.id;
+    const token = ++version;
+    const controller = new AbortController();
+    photoController = controller;
+    busy = true;
+    controls();
+
+    let pendingPreviewUrl;
+
+    try {
+      photoSearchStatus.textContent = "Loading this photo preview...";
+
+      const { response, data } = await requestJson(
+        `/api/celtics/photos/${draftId}/previews/${suggestion.id}`,
+        {
+          method: "POST",
+          headers: {
+            "x-jarvis-request": "workflow",
+          },
+          signal: controller.signal,
+        },
+        60_000,
+      );
+
+      if (token !== version) return;
+
+      if (!response.ok || data?.status !== "available") {
+        throw new Error("Invalid photo preview response.");
+      }
+
+      const preview = readPhotoPreview(data.preview, draftId);
+      const fetchedResponse = await fetchResponse(
+        `/api/celtics/photos/${draftId}/images/${preview.id}.png`,
+        {
+          method: "GET",
+          signal: controller.signal,
+        },
+      );
+
+      if (token !== version) return;
+
+      const contentType = fetchedResponse.headers
+        .get("content-type")
+        ?.split(";")[0]
+        .trim();
+
+      if (!fetchedResponse.ok || contentType !== "image/png") {
+        throw new Error("Invalid photo preview image.");
+      }
+
+      const blob = await fetchedResponse.blob();
+
+      if (token !== version) return;
+
+      if (blob.size === 0 || blob.size > 10_485_760 || previewBytes + blob.size > 41_943_040) {
+        throw new Error("Invalid photo preview image.");
+      }
+
+      const previewImage = document.createElement("img");
+      previewImage.alt =
+        "Photo candidate from @celtics; confirm it belongs to the selected game.";
+      previewImage.style.maxWidth = "100%";
+      previewImage.style.height = "auto";
+
+      pendingPreviewUrl = URL.createObjectURL(blob);
+      previewImage.src = pendingPreviewUrl;
+
+      await previewImage.decode();
+
+      if (token !== version) return;
+
+      if (
+        previewImage.naturalWidth !== preview.width ||
+        previewImage.naturalHeight !== preview.height
+      ) {
+        throw new Error("Invalid photo preview image.");
+      }
+
+      const selectionButton = document.createElement("button");
+      selectionButton.type = "button";
+      selectionButton.dataset.previewId = preview.id;
+      selectionButton.textContent = "Use this photo";
+      selectionButton.addEventListener("click", () => {
+        if (busy || !draft || draft.id !== draftId || !loadedPreviews.has(preview.id)) return;
+        clearFile();
+        clearPhoto();
+        selectedPhotoPreview = loadedPreviews.get(preview.id);
+        controls();
+        photoSearchStatus.textContent = "Photo selected. Press Prepare post, then inspect the finished crop and game details. Nothing has been approved or published.";
+      });
+      loadedPreviews.set(preview.id, { preview, blob });
+      previewBytes += blob.size;
+      container.append(previewImage, selectionButton);
+      previewUrls.add(pendingPreviewUrl);
+      pendingPreviewUrl = undefined;
+
+      button.dataset.loaded = "true";
+      button.textContent = "Preview loaded";
+
+      photoSearchStatus.textContent =
+        "Photo preview loaded. Check that it belongs to this game. No photo has been selected and the saved post has not changed.";
+    } catch (error) {
+      if (token === version) {
+        photoSearchStatus.textContent =
+          "This photo preview could not be loaded. Try again or upload your own game photo.";
+      }
+    } finally {
+      if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl);
+      if (photoController === controller) photoController = null;
+      if (token === version) {
+        busy = false;
+        controls();
+      }
+    }
+  };
+
   const basePath = (draftId) => `/api/celtics/reviews/${draftId}`;
   const dateLabel = (date) =>
     new Date(date).toLocaleDateString(undefined, {
@@ -206,9 +463,10 @@
     busy = true;
     draft = null;
     review = undefined;
+    clearImage();
     clearFile();
     clearPhoto();
-    clearImage();
+    clearSuggestions();
     resultPanel.hidden = true;
     source.hidden = true;
     source.removeAttribute("href");
@@ -273,13 +531,21 @@
     const uploading = decision === undefined;
     if (
       preparing
-        ? !photo
+        ? (!photo && !selectedPhotoPreview)
         : uploading
-        ? !file
-        : !review || file || photo || (decision === "approved" && !imageReady)
-    )
+          ? !file
+          : !review ||
+            file ||
+            Boolean(selectedPhotoPreview) ||
+            photo ||
+            (decision === "approved" && !imageReady)
+    ) {
       return;
+    }
+
     const draftId = draft.id;
+    const background = photo ?? selectedPhotoPreview?.blob;
+    if (preparing && selectedPhotoPreview && selectedPhotoPreview.preview.draftId !== draftId) return;
     const expectedRevision = review?.revision ?? null;
     const token = ++version;
     busy = true;
@@ -287,8 +553,8 @@
     statusText.textContent = preparing
       ? "Preparing the scorecard with your game photo…"
       : uploading
-      ? "Importing the finished PNG…"
-      : "Saving your review decision…";
+        ? "Importing the finished PNG…"
+        : "Saving your review decision…";
     const controller = preparing ? new AbortController() : undefined;
     if (preparing) prepareController = controller;
     try {
@@ -297,30 +563,33 @@
         {
           method: "POST",
           ...(controller ? { signal: controller.signal } : {}),
-          headers: uploading || preparing
-            ? {
-                "Content-Type": preparing
-                  ? photo.type || (/\.png$/i.test(photo.name) ? "image/png" : "image/jpeg")
-                  : "image/png",
-                "x-jarvis-request": "workflow",
-                "x-jarvis-review-revision": expectedRevision ?? "none",
-              }
-            : {
-                "Content-Type": "application/json",
-                "x-jarvis-request": "workflow",
-              },
+          headers:
+            uploading || preparing
+              ? {
+                  "Content-Type": preparing
+                    ? background.type ||
+                      (/\.png$/i.test(background.name ?? "") ? "image/png" : "image/jpeg")
+                    : "image/png",
+                  "x-jarvis-request": "workflow",
+                  "x-jarvis-review-revision": expectedRevision ?? "none",
+                }
+              : {
+                  "Content-Type": "application/json",
+                  "x-jarvis-request": "workflow",
+                },
           body: preparing
-            ? photo
+            ? background
             : uploading
-            ? file
-            : JSON.stringify({ status: decision, expectedRevision }),
+              ? file
+              : JSON.stringify({ status: decision, expectedRevision }),
         },
         preparing ? 60_000 : 30_000,
       );
       if (token !== version) return;
       if (response.status === 409) {
         if (data?.status !== "conflict") {
-          statusText.textContent = "A Celtics photo is already being rendered. Wait for it to finish, then refresh the review before retrying.";
+          statusText.textContent =
+            "A Celtics photo is already being rendered. Wait for it to finish, then refresh the review before retrying.";
           return;
         }
         await load(
@@ -351,10 +620,10 @@
             ? "The same post and caption are already saved. The existing decision was preserved."
             : "Post prepared. Inspect the saved crop, scores, opponent, date, and caption before approving. Nothing was approved or published by preparation."
           : uploading
-          ? data.status === "existing"
-            ? "The same PNG and caption are already saved. The existing decision was preserved."
-            : "PNG imported. Review the saved image and caption below. Nothing was approved or published by this import."
-          : "Review decision saved. The current saved review is shown below. Nothing was published to Instagram.",
+            ? data.status === "existing"
+              ? "The same PNG and caption are already saved. The existing decision was preserved."
+              : "PNG imported. Review the saved image and caption below. Nothing was approved or published by this import."
+            : "Review decision saved. The current saved review is shown below. Nothing was published to Instagram.",
       );
     } catch {
       if (token !== version) return;
@@ -370,6 +639,75 @@
       }
     }
   };
+
+  const findPhotos = async () => {
+    if (busy || !draft || review === undefined) return;
+
+    const draftId = draft.id;
+    const token = ++version;
+    busy = true;
+    clearSuggestions();
+    controls();
+    photoSearchStatus.textContent =
+      "Looking for recent @celtics photos for this game...";
+
+    const controller = new AbortController();
+    photoController = controller;
+
+    try {
+      const { response, data } = await requestJson(
+        `/api/celtics/photos/${draftId}/suggestions`,
+        {
+          method: "POST",
+          headers: {
+            "x-jarvis-request": "workflow",
+          },
+          signal: controller.signal,
+        },
+        60_000,
+      );
+
+      if (token !== version) return;
+      if (
+        !response.ok ||
+        data?.status !== "available" ||
+        !Array.isArray(data?.suggestions)
+      ) {
+        throw new Error("Invalid photo suggestions response.");
+      }
+
+      if (data.suggestions.length > 40)
+        throw new Error("Invalid photo suggestions response.");
+
+      const validated = data.suggestions.map((suggestion) => {
+        return readSuggestion(suggestion, draftId);
+      });
+
+      if (new Set(validated.map((value) => value.id)).size !== validated.length)
+        throw new Error("Invalid photo suggestions response.");
+
+      suggestions.push(...validated);
+      renderSuggestions();
+
+      photoSearchStatus.textContent = suggestions.length
+        ? `Found ${suggestions.length} photo candidates. Check the original posts and previews before selecting one; game association is not confirmed automatically.`
+        : "No photo candidates were found in this game's time window. You can upload your own game photo.";
+    } catch (error) {
+      if (token === version) {
+        photoSearchStatus.textContent =
+          "Photo suggestions could not be loaded. You can retry Find photos or upload your own game photo.";
+      }
+    } finally {
+      if (photoController === controller) photoController = null;
+
+      if (token === version) {
+        busy = false;
+        controls();
+      }
+    }
+  };
+
+  findPhotosButton.addEventListener("click", () => void findPhotos());
 
   fileInput.addEventListener("change", () => {
     if (busy) return;
@@ -395,6 +733,7 @@
     }
     controls();
   });
+
   photoInput.addEventListener("change", () => {
     if (busy) return;
     const selected = photoInput.files?.[0];
@@ -403,28 +742,42 @@
       controls();
       return;
     }
-    const expectedType = /\.png$/i.test(selected.name) ? "image/png"
-      : /\.jpe?g$/i.test(selected.name) ? "image/jpeg" : null;
-    if (!expectedType || (selected.type && selected.type !== expectedType) ||
-        !selected.size || selected.size > 10_485_760) {
+    const expectedType = /\.png$/i.test(selected.name)
+      ? "image/png"
+      : /\.jpe?g$/i.test(selected.name)
+        ? "image/jpeg"
+        : null;
+    if (
+      !expectedType ||
+      (selected.type && selected.type !== expectedType) ||
+      !selected.size ||
+      selected.size > 10_485_760
+    ) {
       photoInput.value = "";
-      statusText.textContent = "Choose a PNG or JPEG game photo no larger than 10 MB. Nothing was uploaded.";
+      statusText.textContent =
+        "Choose a PNG or JPEG game photo no larger than 10 MB. Nothing was uploaded.";
     } else {
       clearFile();
+      selectedPhotoPreview = null;
       photo = selected;
-      statusText.textContent = "Game photo selected. Press Prepare post to create the scorecard. The saved post has not changed.";
+      statusText.textContent =
+        "Game photo selected. Press Prepare post to create the scorecard. The saved post has not changed.";
     }
     controls();
   });
+
   clearPhotoButton.addEventListener("click", () => {
     if (busy) return;
     clearPhoto();
     controls();
-    statusText.textContent = "Photo selection cleared. The saved post and review decision were not changed.";
+    statusText.textContent =
+      "Photo selection cleared. The saved post and review decision were not changed.";
   });
+
   prepareButton.addEventListener("click", () => {
     void mutate("prepare");
   });
+
   clearFileButton.addEventListener("click", () => {
     if (busy) return;
     clearFile();
@@ -432,31 +785,41 @@
     statusText.textContent =
       "File selection cleared. The saved post and review decision were not changed.";
   });
+
   draftSelect.addEventListener("change", () => {
     if (!busy) void load(draftSelect.value);
   });
+
   refreshButton.addEventListener("click", () => {
     if (!busy) void load();
   });
+
   importButton.addEventListener("click", () => {
     void mutate();
   });
+
   approveButton.addEventListener("click", () => {
     void mutate("approved");
   });
+
   needsReviewButton.addEventListener("click", () => {
     void mutate("needs_review");
   });
+
   window.addEventListener("pagehide", () => {
     version++;
     prepareController?.abort();
+    photoController?.abort();
     clearFile();
     clearPhoto();
     clearImage();
+    clearSuggestions();
     controls();
   });
+
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) void load();
   });
+
   void load();
 })();

@@ -9,11 +9,10 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
+from photo_image import MAX_PHOTO_BYTES, decode_photo
 
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets" / "scorecard-v1"
-MAX_PHOTO_BYTES = 10_485_760
-MAX_PHOTO_PIXELS = 40_000_000
 
 
 def validate_request(request):
@@ -61,27 +60,7 @@ def render(request):
     layout = load_assets()
     with photo_path.open("rb") as handle:
         photo_bytes = handle.read(MAX_PHOTO_BYTES + 1)
-    if not photo_bytes or len(photo_bytes) > MAX_PHOTO_BYTES:
-        raise ValueError("Choose a photo no larger than 10 MB.")
-    if photo_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
-        photo_type = "png"
-    elif photo_bytes.startswith(b"\xff\xd8\xff"):
-        photo_type = "jpeg"
-    else:
-        raise ValueError("Choose a PNG or JPEG photo.")
-
-    with pymupdf.open(stream=photo_bytes, filetype=photo_type) as image_doc:
-        image_page = image_doc[0]
-        images = image_page.get_image_info()
-        if len(images) != 1 or images[0]["width"] * images[0]["height"] > MAX_PHOTO_PIXELS:
-            raise ValueError("The photo dimensions are too large.")
-    photo = pymupdf.Pixmap(photo_bytes)
-    if photo.width * photo.height > MAX_PHOTO_PIXELS:
-        raise ValueError("The photo dimensions are too large.")
-    if photo.colorspace is None:
-        raise ValueError("The photo could not be decoded.")
-    if photo.colorspace.n != 3:
-        photo = pymupdf.Pixmap(pymupdf.csRGB, photo)
+    photo = decode_photo(photo_bytes)
 
     colors = {key: tuple(v / 255 for v in rgb) for key, rgb in layout["colors"].items()}
     with pymupdf.open(ASSETS / "artwork.pdf") as overlay:

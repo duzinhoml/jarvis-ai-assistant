@@ -417,6 +417,16 @@ Install the dedicated Python runtime once using the [renderer setup instructions
 
 Live acceptance passed preparation and artwork appearance, iPhone viewing, stale-decision protection across devices, damaged-photo failure followed by successful retry, visible selected filenames, and restart persistence. Root automated tests and separate Python worker checks cover validation, cancellation, timeout, cleanup, and recovery. This is on-demand local preparation while the Mac and JARVIS are running. Automatic game watching, photo discovery, filters, operation while the Mac sleeps, and Instagram publishing are not included. The unsuccessful browser-automation experiment was retired.
 
+### On-demand @celtics Photo Suggestions (Milestone 43)
+
+Choose a saved verified game in finished-post review, click **Find photos**, and load individual previews from official @celtics posts. Inspect the photo and original post, then choose **Use this photo** and **Prepare post**. The downloaded PNG follows the existing revision-checked render and review flow. Preparation does not approve or publish anything. Local photo upload and finished Canva PNG import remain available.
+
+The runtime uses `INSTAGRAM_ACCESS_TOKEN`, configured privately, to resolve the configured Instagram account and read @celtics media through Business Discovery. Missing or unavailable access leaves manual upload usable. Account lookup is cached for the running source; photos are fetched on demand. The bounded lookup examines up to 20 recent posts and 40 still-image candidates, including carousel photos. It matches publication times from game start through eight hours later and prioritizes opponent mentions. These are relevance clues, not verified game-photo identity; older games may have no candidates in the recent feed.
+
+Image downloads allow only supported Instagram CDN hosts and PNG/JPEG data, with redirects rejected and bounded download size, time and decoded dimensions. Python normalizes accepted images to PNG. Server previews are bound to the selected draft and expire after ten minutes; browser previews are limited to eight images and 40 MiB. A loaded browser PNG can still be prepared after server-cache expiry until the page clears it. Switching games, refreshing review, or leaving clears staged selection and releases browser preview URLs. Finished posts and decisions persist across restarts; suggestions and previews do not.
+
+Live acceptance passed lookup, preview quality, selected-photo preparation on Mac and iPhone, replacement awaiting review, refresh persistence, offline failure followed by retry, and restart recovery. The root suite passed 870 tests, with TypeScript and JavaScript syntax checks passing; separate Python checks cover decoding and rendering. This milestone requires the Mac and JARVIS to be running. It adds no watcher, automatic photo selection, filters, sleep-time execution, or Instagram publishing.
+
 ## Architecture
 
 JARVIS is being developed around several core responsibilities:
@@ -525,6 +535,8 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Apply an approved unfiltered game photo behind the Canva scorecard, with replacement and upload-failure recovery (Milestone 39).
 - [x] Export a finished PNG through the Canva app with a dimension-checked preview and explicit open/save action (Milestone 40).
 - [x] Import and review finished PNG posts on Mac/iPhone, with persistent decisions and stale-revision protection (Milestone 41).
+- [x] Prepare a local scorecard from a supplied photo using the approved artwork and manual review (Milestone 42).
+- [x] Find @celtics photo candidates on demand, inspect previews, and prepare a selected photo for manual review (Milestone 43).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 

@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pymupdf
 
 WORKER = Path(__file__).resolve().parents[1] / "celtics" / "renderer" / "render.py"
+sys.path.insert(0, str(WORKER.parent))
 spec = importlib.util.spec_from_file_location("celtics_renderer", WORKER)
 renderer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(renderer)

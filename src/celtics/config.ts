@@ -19,3 +19,7 @@ export const celticsRendererPythonPath = fileURLToPath(
 export const celticsRendererWorkerPath = fileURLToPath(
   new URL("./renderer/render.py", import.meta.url),
 );
+
+export const celticsPhotoDecoderWorkerPath = fileURLToPath(
+  new URL("./renderer/decode_photo.py", import.meta.url),
+);

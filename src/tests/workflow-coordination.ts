@@ -1,3 +1,4 @@
+import { createCelticsPhotoSuggestion } from "../celtics/photoSuggestion.js";
 import { parseHandoffSaveBody } from "../workflows/handoffValidation.js";
 import { EventEmitter } from "node:events";
 import { parseCodingSessionBody } from "../workflows/sessionRequest.js";
@@ -42,6 +43,7 @@ function harness(beforeVoicePost?: () => void | Promise<void>, scenario: {
   runInNewContext(serverSource, {
     module: serverModule, exports: serverModule.exports, URL, Buffer,
     require(name: string) {
+      if (name === "../celtics/photoSuggestion.js") return { createCelticsPhotoSuggestion };
       if (name === "node:fs/promises" || name === "node:os" || name === "node:path") return {};
       if (name === "../workflows/sessionRequest.js") return { parseCodingSessionBody };
       if (name === "../workflows/handoffValidation.js") return { parseHandoffSaveBody };

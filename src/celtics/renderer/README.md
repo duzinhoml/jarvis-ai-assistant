@@ -40,3 +40,27 @@ current review revision. The server manages a temporary photo, invokes the
 render-to-review service, and removes the temporary file in a finally block.
 Only one photo request is admitted at a time. Saved PNGs and decisions use the
 existing review storage; rendering never grants approval.
+
+## Downloaded-photo decoding
+
+`photo_image.py` contains the shared decoder used by rendering and the separate
+`decode_photo.py` worker. The latter reads raw PNG/JPEG bytes from stdin and emits
+only a re-encoded PNG on stdout. It does not fetch or save images. Limits are
+10 MB input/output, 40 million pixels, and 16,384 pixels per edge. PNG chunk
+checksums and complete endings are checked before decoding; animated PNGs are
+rejected. JPEGs must have an ending marker, and decoder warnings fail validation.
+Pixels are decoded and converted to RGB when needed, without filters or resizing.
+Re-encoding removes source text metadata. These checks establish decodability,
+not game identity, image quality, or suitability of the eventual crop.
+
+Run the photo checks separately:
+
+```sh
+.venv/celtics-renderer/bin/python -B src/tests/celtics-photo-image.py
+```
+
+The TypeScript bridge in `../photoDecode.ts` sends raw photo bytes to this worker,
+enforces cancellation, a 30-second timeout and 10 MB output limit, then checks PNG
+dimensions and CRC/decoding before returning the normalized photo and dimensions.
+Synthetic bridge checks run with `node --import tsx --test src/tests/celtics-photo-decode.ts`.
+Downloaded candidates are not connected to browser previews or selection yet.

@@ -1,3 +1,4 @@
+import { createCelticsPhotoSuggestion } from "../celtics/photoSuggestion.js";
 import { getHandoffRevision } from "../workflows/handoffRevision.js";
 import type { CodingSessionHandoffSaveRequest } from "../workflows/handoffTypes.js";
 import { EventEmitter } from "node:events";
@@ -40,6 +41,7 @@ function harness(configuredOrigin = origin, isShuttingDown = () => false, remote
   runInNewContext(compiled, {
     module: moduleObject, exports: moduleObject.exports, URL, Buffer,
     require(name: string) {
+      if (name === "../celtics/photoSuggestion.js") return { createCelticsPhotoSuggestion };
       if (name === "node:fs/promises" || name === "node:os" || name === "node:path") return {};
       if (name === "../workflows/sessionRequest.js") return { parseCodingSessionBody };
       if (name === "../workflows/handoffValidation.js") return { parseHandoffSaveBody };

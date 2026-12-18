@@ -1,3 +1,4 @@
+import { createCelticsPhotoSuggestion } from "../celtics/photoSuggestion.js";
 import { parseHandoffSaveBody } from "../workflows/handoffValidation.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -25,6 +26,7 @@ function harness() {
   runInNewContext(source, {
     module: moduleObject, exports: moduleObject.exports, URL, Buffer,
     require(name: string) {
+      if (name === "../celtics/photoSuggestion.js") return { createCelticsPhotoSuggestion };
       if (name === "node:fs/promises" || name === "node:os" || name === "node:path") return {};
       if (name === "node:http") return { createServer(callback: typeof handler) { handler = callback; return {}; } };
       if (name === "node:fs") return { readFileSync: () => "/* synthetic client */" };

@@ -4,6 +4,14 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
 class Element {
+  constructor(public tagName = "") {}
+  dataset: Record<string, string> = {};
+  style: Record<string, string> = {};
+  attributes: Record<string, string> = {};
+  setAttribute(name: string, value: string) { this.attributes[name] = value; }
+  querySelectorAll(tag: string): Element[] {
+    return this.children.flatMap(child => [...(child.tagName === tag ? [child] : []), ...child.querySelectorAll(tag)]);
+  }
   disabled = true; hidden = false; textContent = ""; value = ""; src = ""; href = "";
   naturalWidth = 1080; naturalHeight = 1350;
   files: any[] = [];
@@ -12,7 +20,7 @@ class Element {
   decode = async () => {};
   get options() { return this.children; }
   addEventListener(event: string, callback: () => unknown) { this.listeners.set(event, callback); }
-  append(child: Element) { this.children.push(child); this.value ||= child.value; }
+  append(...children: Element[]) { for (const child of children) { this.children.push(child); this.value ||= child.value; } }
   replaceChildren() { this.children = []; this.value = ""; }
   removeAttribute(name: string) { if (name === "src") this.src = ""; if (name === "href") this.href = ""; }
   fire(event: string) { return this.listeners.get(event)?.(); }
@@ -27,7 +35,7 @@ const initialReview = () => ({ draftId: "espn-123", imageSha256: "a".repeat(64),
   revision: "b".repeat(64), updatedAt: "2026-12-17T12:00:00.000Z", status: "awaiting_review" });
 
 const harness = (settings: { review?: any; imageFails?: boolean; readFails?: boolean; drafts?: any[];
-  renderStatus?: number; waitForRender?: Promise<void> } = {}) => {
+  renderStatus?: number; waitForRender?: Promise<void>; suggestions?: any[]; previewFails?: boolean } = {}) => {
   const elements = new Map<string, Element>();
   const get = (id: string) => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id)!; };
   get("post-review-image").decode = async () => { if (settings.imageFails) throw new Error("Image unavailable"); };
@@ -44,13 +52,22 @@ const harness = (settings: { review?: any; imageFails?: boolean; readFails?: boo
   }
   const json = (status: number, data: unknown) => ({ status, ok: status >= 200 && status < 300, json: async () => structuredClone(data) });
   runInNewContext(readFileSync(new URL("../web/review-client.js", import.meta.url), "utf8"), {
-    document: { getElementById: get, createElement: () => new Element() }, URL: BrowserURL, AbortSignal, AbortController,
+    document: { getElementById: get, createElement: (tag: string) => new Element(tag) }, URL: BrowserURL, AbortSignal, AbortController,
     window: { addEventListener: (event: string, callback: (event?: any) => void) => {
       if (event === "pagehide") pagehide = callback;
       if (event === "pageshow") pageshow = callback;
     } },
     fetch: async (path: string, options: any) => {
       calls.push({ path, options });
+      if (path.includes("/photos/")) {
+        const suggestion = { id: "789", draftId: "espn-123", sourceUrl: "https://www.instagram.com/p/synthetic/",
+          postedAt: "2026-12-17T02:00:00.000Z", caption: "Photo <strong>caption</strong>", opponentMentioned: false };
+        if (path.endsWith("/suggestions")) return json(200, { status: "available", suggestions: settings.suggestions ?? [suggestion] });
+        if (path.includes("/previews/")) return settings.previewFails ? json(503, {}) : json(200, {
+          status: "available", preview: { ...suggestion, id: "12345678-1234-4234-8234-123456789abc", width: 1080, height: 1350 },
+        });
+        return { status: 200, ok: true, headers: { get: () => "image/png" }, blob: async () => ({ size: 100, type: "image/png" }) };
+      }
       if (options.method === "POST") {
         const rendering = path.endsWith("/render");
         const upload = path.endsWith("/image") || rendering;
@@ -92,6 +109,82 @@ const harness = (settings: { review?: any; imageFails?: boolean; readFails?: boo
 };
 const flush = async () => { for (let i = 0; i < 80; i++) await Promise.resolve(); };
 const posts = (h: ReturnType<typeof harness>) => h.calls.filter(call => call.options.method === "POST");
+
+async function loadCandidate(h: ReturnType<typeof harness>) {
+  h.get("post-review-find-photos").fire("click"); await flush();
+  const card = h.get("post-review-photo-suggestions").children[0]!;
+  card.querySelectorAll("button")[0]!.fire("click"); await flush();
+  return card;
+}
+
+test("Instagram preview selection prepares its PNG and keeps approval manual", async () => {
+  const h = harness({ review: initialReview() }); await flush();
+  const card = await loadCandidate(h);
+  assert.equal(card.querySelectorAll("p")[1]!.textContent, "Photo <strong>caption</strong>");
+  assert.equal(card.querySelectorAll("img").length, 1);
+  assert.equal(card.querySelectorAll("button")[0]!.disabled, true);
+  const use = card.querySelectorAll("button")[1]!;
+  use.fire("click");
+  assert.equal(use.attributes["aria-pressed"], "true");
+  assert.equal(h.get("post-review-approve").disabled, true);
+  h.get("post-review-approve").fire("click"); await flush();
+  assert.equal(posts(h).filter(call => call.path.endsWith("/decision")).length, 0);
+  assert.equal(h.get("post-review-prepare").disabled, false);
+  h.get("post-review-prepare").fire("click"); await flush();
+  const render = posts(h).find(call => call.path.endsWith("/render"))!;
+  assert.equal(render.options.body.type, "image/png");
+  assert.equal(render.options.headers["Content-Type"], "image/png");
+  assert.equal(render.options.headers["x-jarvis-review-revision"], initialReview().revision);
+  assert.equal(h.current().status, "awaiting_review");
+});
+
+test("clearing or replacing a selected candidate restores the correct controls", async () => {
+  const h = harness({ review: initialReview() }); await flush();
+  const card = await loadCandidate(h);
+  const use = card.querySelectorAll("button")[1]!;
+  use.fire("click");
+  h.get("post-review-clear-photo").fire("click");
+  assert.equal(use.attributes["aria-pressed"], "false");
+  assert.equal(h.get("post-review-prepare").disabled, true);
+  assert.equal(h.get("post-review-approve").disabled, false);
+  use.fire("click"); h.selectFile();
+  assert.equal(h.get("post-review-prepare").disabled, true);
+  assert.equal(h.get("post-review-import").disabled, false);
+  use.fire("click"); h.selectPhoto();
+  assert.equal(use.attributes["aria-pressed"], "false");
+  assert.equal(h.get("post-review-prepare").disabled, false);
+});
+
+test("game changes release previews and cannot prepare the previous game's candidate", async () => {
+  const h = harness(); await flush();
+  const card = await loadCandidate(h);
+  const use = card.querySelectorAll("button")[1]!;
+  use.fire("click");
+  h.get("post-review-draft").value = "espn-456";
+  h.get("post-review-draft").fire("change"); await flush();
+  assert.equal(h.get("post-review-photo-suggestions").children.length, 0);
+  assert.equal(h.revoked.length, 1);
+  use.fire("click");
+  assert.equal(h.get("post-review-prepare").disabled, true);
+});
+
+test("failed previews leave local photo preparation available", async () => {
+  const h = harness({ previewFails: true }); await flush();
+  const card = await loadCandidate(h);
+  assert.equal(card.querySelectorAll("img").length, 0);
+  assert.equal(card.querySelectorAll("button")[0]!.disabled, false);
+  assert.match(h.get("post-review-photo-search-status").textContent, /could not be loaded/);
+  h.selectPhoto();
+  assert.equal(h.get("post-review-prepare").disabled, false);
+});
+
+test("malformed photo suggestions are rejected before creating any cards", async () => {
+  const h = harness({ suggestions: [{ id: "789", sourceUrl: "javascript:alert(1)" }] }); await flush();
+  h.get("post-review-find-photos").fire("click"); await flush();
+  assert.equal(h.get("post-review-photo-suggestions").children.length, 0);
+  assert.match(h.get("post-review-photo-search-status").textContent, /could not be loaded/);
+  assert.equal(h.get("post-review-find-photos").disabled, false);
+});
 
 test("valid selections keep their native filenames visible until cleared or replaced", async () => {
   const h = harness(); await flush();

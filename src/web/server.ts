@@ -22,7 +22,11 @@ import type { createCelticsDraftRunManager } from "../celtics/runManager.js";
 import type { createCelticsDraftService } from "../celtics/service.js";
 import type { createCelticsPostReviewService } from "../celtics/reviewService.js";
 import type { createCelticsRenderReviewService } from "../celtics/renderReviewService.js";
+import type { createCelticsPhotoService } from "../celtics/photoService.js";
+import type { createCelticsPhotoPreviewService } from "../celtics/photoPreviewService.js";
+import type { createCelticsPhotoPreviewCache } from "../celtics/photoPreviewCache.js";
 import type { CanvaService } from "../canva/service.js";
+import { createCelticsPhotoSuggestion } from "../celtics/photoSuggestion.js";
 
 type CodingSessionHandoffStore = ReturnType<
   typeof createCodingSessionHandoffStore
@@ -35,6 +39,11 @@ type CelticsServerDependencies = {
   service: ReturnType<typeof createCelticsDraftService>;
   reviews?: ReturnType<typeof createCelticsPostReviewService>;
   renderer?: ReturnType<typeof createCelticsRenderReviewService>;
+  photos?: {
+    lookup: ReturnType<typeof createCelticsPhotoService>;
+    previews: ReturnType<typeof createCelticsPhotoPreviewService>;
+    cache: ReturnType<typeof createCelticsPhotoPreviewCache>;
+  };
 };
 
 const uuidPattern =
@@ -128,7 +137,9 @@ const readRequestBytes = async (
     request.on("aborted", () => {
       reject(new Error("The coding-session request was aborted."));
     });
-  }).finally(() => { if (onAbort) signal?.removeEventListener("abort", onAbort); });
+  }).finally(() => {
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
+  });
 };
 
 const readRequestBody = async (
@@ -202,6 +213,7 @@ export const createWorkflowServer = (
   );
 
   let renderingPhoto = false;
+  let preparingPhotoPreview = false;
 
   return createServer(async (request, response) => {
     const requestOrigin = originByHost.get(request.headers.host ?? "");
@@ -273,7 +285,9 @@ export const createWorkflowServer = (
       response.setHeader("Content-Type", "text/javascript; charset=utf-8");
       response.setHeader("Cache-Control", "no-store");
       response.setHeader("X-Content-Type-Options", "nosniff");
-      response.end(readFileSync(new URL("./review-client.js", import.meta.url), "utf8"));
+      response.end(
+        readFileSync(new URL("./review-client.js", import.meta.url), "utf8"),
+      );
       return;
     }
 
@@ -291,6 +305,117 @@ export const createWorkflowServer = (
     )
       return;
 
+    const photoRoute = request.url?.match(
+      /^\/api\/celtics\/photos\/(espn-\d+)\/(suggestions|previews\/(\d+)|images\/([0-9a-f-]+)\.png)$/,
+    );
+    if (photoRoute) {
+      const [, draftId, action, candidateId, previewId] = photoRoute;
+      const photos = celtics?.photos;
+      const isImage = action!.startsWith("images/");
+      if (request.method !== (isImage ? "GET" : "POST")) {
+        sendJson(response, 405, {
+          error: "This photo route does not support that method.",
+        });
+        return;
+      }
+      if (!photos) {
+        sendJson(response, 503, {
+          error:
+            "Instagram photo suggestions are unavailable. You can still upload your own photo.",
+        });
+        return;
+      }
+      if (isImage) {
+        if (!uuidPattern.test(previewId!)) {
+          sendJson(response, 400, {
+            error: "The photo preview ID is invalid.",
+          });
+          return;
+        }
+        const cached = photos.cache.get(draftId!, previewId!);
+        if (!cached) {
+          sendJson(response, 404, {
+            error:
+              "This photo preview expired or was not found. Find photos again.",
+          });
+          return;
+        }
+        response.statusCode = 200;
+        response.setHeader("Content-Type", "image/png");
+        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+        response.end(Buffer.from(cached.photo.bytes));
+        return;
+      }
+      if (preparingPhotoPreview) {
+        sendJson(response, 409, {
+          error:
+            "A photo lookup or preview is already in progress. Wait before retrying.",
+        });
+        return;
+      }
+      preparingPhotoPreview = true;
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      const disconnected = () => {
+        if (!response.writableEnded) abort();
+      };
+      request.once("aborted", abort);
+      response.once("close", disconnected);
+      const timeout = setTimeout(abort, 60_000);
+      const shutdownPoll = setInterval(() => {
+        if (isShuttingDown()) abort();
+      }, 100);
+      shutdownPoll.unref();
+      try {
+        request.resume();
+        const result =
+          action === "suggestions"
+            ? await photos.lookup.findForDraft(draftId!, controller.signal)
+            : await photos.previews.prepareForDraft(
+                draftId!,
+                candidateId!,
+                controller.signal,
+              );
+        controller.signal.throwIfAborted();
+        if (!response.destroyed) {
+          if (result.status === "available" && "matches" in result) {
+            sendJson(response, 200, {
+              status: "available",
+              suggestions: result.matches
+                .slice(0, 40)
+                .map((match) => createCelticsPhotoSuggestion(draftId!, match)),
+            });
+          } else {
+            sendJson(
+              response,
+              result.status === "not_found"
+                ? 404
+                : result.status === "unavailable"
+                  ? 503
+                  : 200,
+              result,
+            );
+          }
+        }
+      } catch {
+        if (!response.destroyed && !response.writableEnded) {
+          sendJson(response, 503, {
+            error:
+              "Photo lookup or preview could not be completed. You can still upload your own photo.",
+          });
+        }
+      } finally {
+        clearTimeout(timeout);
+        clearInterval(shutdownPoll);
+        request.removeListener("aborted", abort);
+        response.removeListener("close", disconnected);
+        preparingPhotoPreview = false;
+      }
+      return;
+    }
+
     const reviewRoute = request.url?.match(
       /^\/api\/celtics\/reviews(?:\/([^/]+)(?:\/(image|render|decision|images\/([^/]+)\.png))?)?$/,
     );
@@ -305,7 +430,13 @@ export const createWorkflowServer = (
       const renderPhoto = request.method === "POST" && action === "render";
       const decideReview = request.method === "POST" && action === "decision";
 
-      if (!readReview && !readImage && !uploadImage && !renderPhoto && !decideReview) {
+      if (
+        !readReview &&
+        !readImage &&
+        !uploadImage &&
+        !renderPhoto &&
+        !decideReview
+      ) {
         sendJson(response, 404, { error: "Not found." });
         return;
       }
@@ -330,77 +461,140 @@ export const createWorkflowServer = (
       if (renderPhoto) {
         const renderer = celtics?.renderer;
         if (!renderer) {
-          sendJson(response, 503, { error: "The Celtics photo renderer is unavailable." });
+          sendJson(response, 503, {
+            error: "The Celtics photo renderer is unavailable.",
+          });
           return;
         }
         const contentType = request.headers["content-type"];
         if (contentType !== "image/png" && contentType !== "image/jpeg") {
-          sendJson(response, 415, { error: "Upload a PNG or JPEG game photo." });
+          sendJson(response, 415, {
+            error: "Upload a PNG or JPEG game photo.",
+          });
           return;
         }
         const revision = request.headers["x-jarvis-review-revision"];
-        if (typeof revision !== "string" || (revision !== "none" && !/^[a-f0-9]{64}$/.test(revision))) {
-          sendJson(response, 400, { error: "The current review revision is required before rendering a post." });
+        if (
+          typeof revision !== "string" ||
+          (revision !== "none" && !/^[a-f0-9]{64}$/.test(revision))
+        ) {
+          sendJson(response, 400, {
+            error:
+              "The current review revision is required before rendering a post.",
+          });
           return;
         }
         if (renderingPhoto) {
-          sendJson(response, 409, { error: "A Celtics photo is already being rendered. Wait for it to finish before retrying." });
+          sendJson(response, 409, {
+            error:
+              "A Celtics photo is already being rendered. Wait for it to finish before retrying.",
+          });
           return;
         }
         renderingPhoto = true;
         const controller = new AbortController();
         const abort = () => controller.abort();
-        const disconnected = () => { if (!response.writableEnded) abort(); };
+        const disconnected = () => {
+          if (!response.writableEnded) abort();
+        };
         request.once("aborted", abort);
         response.once("close", disconnected);
-        const shutdownPoll = setInterval(() => { if (isShuttingDown()) abort(); }, 100);
+        const shutdownPoll = setInterval(() => {
+          if (isShuttingDown()) abort();
+        }, 100);
         shutdownPoll.unref();
         let directory: string | undefined;
         const uploadTimeout = setTimeout(abort, 15_000);
         try {
           let bytes: Buffer;
           try {
-            bytes = await readRequestBytes(request, 10_485_760, controller.signal);
+            bytes = await readRequestBytes(
+              request,
+              10_485_760,
+              controller.signal,
+            );
             clearTimeout(uploadTimeout);
           } catch (error) {
             if (!response.destroyed) {
-              sendJson(response, isShuttingDown() ? 503 : error instanceof RequestBodyTooLargeError ? 413 : 400,
-                { error: "The photo upload could not be read or exceeded 10 MB." });
+              sendJson(
+                response,
+                isShuttingDown()
+                  ? 503
+                  : error instanceof RequestBodyTooLargeError
+                    ? 413
+                    : 400,
+                {
+                  error:
+                    "The photo upload could not be read or exceeded 10 MB.",
+                },
+              );
             }
             return;
           }
           controller.signal.throwIfAborted();
-          const isPng = bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-          const isJpeg = bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
-          if ((contentType === "image/png" && !isPng) || (contentType === "image/jpeg" && !isJpeg)) {
-            sendJson(response, 400, { error: "The uploaded file does not match its PNG or JPEG photo type." });
+          const isPng =
+            bytes.length >= 8 &&
+            bytes
+              .subarray(0, 8)
+              .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+          const isJpeg =
+            bytes.length >= 3 &&
+            bytes[0] === 255 &&
+            bytes[1] === 216 &&
+            bytes[2] === 255;
+          if (
+            (contentType === "image/png" && !isPng) ||
+            (contentType === "image/jpeg" && !isJpeg)
+          ) {
+            sendJson(response, 400, {
+              error:
+                "The uploaded file does not match its PNG or JPEG photo type.",
+            });
             return;
           }
           const draft = await celtics!.service.getById(reviewDraftId!);
           if (!draft) {
-            sendJson(response, 404, { error: "The saved Celtics draft was not found." });
+            sendJson(response, 404, {
+              error: "The saved Celtics draft was not found.",
+            });
             return;
           }
           const current = await reviews.getByDraftId(reviewDraftId!);
           const expectedRevision = revision === "none" ? null : revision;
           if ((current?.revision ?? null) !== expectedRevision) {
-            sendJson(response, 409, { status: "conflict", review: current ?? null });
+            sendJson(response, 409, {
+              status: "conflict",
+              review: current ?? null,
+            });
             return;
           }
           if (isShuttingDown()) abort();
           controller.signal.throwIfAborted();
           directory = await mkdtemp(join(tmpdir(), "jarvis-celtics-photo-"));
-          const photoPath = join(directory, contentType === "image/png" ? "photo.png" : "photo.jpg");
+          const photoPath = join(
+            directory,
+            contentType === "image/png" ? "photo.png" : "photo.jpg",
+          );
           await writeFile(photoPath, bytes, { mode: 0o600, flag: "wx" });
           controller.signal.throwIfAborted();
-          const result = await renderer.renderForReview(reviewDraftId!, photoPath, expectedRevision, controller.signal);
+          const result = await renderer.renderForReview(
+            reviewDraftId!,
+            photoPath,
+            expectedRevision,
+            controller.signal,
+          );
           if (!response.destroyed && !controller.signal.aborted) {
-            sendJson(response, result.status === "conflict" ? 409 : 200, result);
+            sendJson(
+              response,
+              result.status === "conflict" ? 409 : 200,
+              result,
+            );
           }
         } catch {
           if (!response.destroyed && !response.writableEnded) {
             sendJson(response, isShuttingDown() ? 503 : 500, {
-              error: "Post preparation was not confirmed. Refresh the saved review before retrying; this request did not grant approval.",
+              error:
+                "Post preparation was not confirmed. Refresh the saved review before retrying; this request did not grant approval.",
             });
           }
         } finally {
@@ -409,8 +603,13 @@ export const createWorkflowServer = (
           request.removeListener("aborted", abort);
           response.removeListener("close", disconnected);
           if (directory) {
-            try { await rm(directory, { recursive: true, force: true }); }
-            catch { console.error("[celtics-render] Temporary photo cleanup could not be completed."); }
+            try {
+              await rm(directory, { recursive: true, force: true });
+            } catch {
+              console.error(
+                "[celtics-render] Temporary photo cleanup could not be completed.",
+              );
+            }
           }
           renderingPhoto = false;
         }
