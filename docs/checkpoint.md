@@ -2,16 +2,16 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 43: on-demand @celtics photo suggestions and selected-photo post preparation; implementation and live acceptance complete.
+Mark II, Milestone 44: opt-in Celtics final-score watcher while the Mac is awake and JARVIS is running. Photo selection and approval stay manual.
 
 ## Last completed step
 
-Mac/iPhone preparation, offline recovery and restart persistence passed. All 870 root tests, TypeScript and JavaScript syntax checks passed.
+Mac/iPhone controls, repeated checks, offline recovery and restart passed. All 886 tests, TypeScript, browser syntax and whitespace checks passed.
 
 ## Next small step
 
-Review the Milestone 43 diff, commit and push when ready; choose the next milestone afterward.
+Review and commit Milestone 44. At the next game end, verify live final detection creates one ready draft without a manual draft request.
 
 ## Known blockers
 
-No known milestone blocker. Photo relevance and approval remain manual; recent-feed limits apply. No watcher, filters or publishing.
+No known implementation blocker. Actual live-game final transition remains unobserved. Mac must stay awake; selection and approval remain manual.

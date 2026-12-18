@@ -23,7 +23,7 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   let celticsExecutions = 0;
   const notifications: unknown[] = [];
   let onListening!: () => void;
-  const calls = { close: 0, forceClose: 0, execute: 0, environmentLoads: 0 };
+  const calls = { close: 0, forceClose: 0, execute: 0, environmentLoads: 0, watcherStops: 0 };
   const preparations: { request: CodingSessionRequest | undefined; handoff: CodingSessionHandoff | null | undefined }[] = [];
   const processMock = { argv: ["node", "synthetic-main.ts", ...(remoteOrigin === undefined ? [] : [remoteOrigin])],
     env: { INSTAGRAM_ACCESS_TOKEN: "synthetic-test-token" },
@@ -50,6 +50,10 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   const photoLookup = { findForDraft: unexpectedPhotoWork };
   const photoCache = { add: unexpectedPhotoWork, get: unexpectedPhotoWork, list: unexpectedPhotoWork };
   const photoPreviews = { prepareForDraft: unexpectedPhotoWork };
+  const watcher = {
+    start: () => { throw new Error("Watcher must not start automatically"); },
+    stop: () => { calls.watcherStops++; },
+  };
   const celticsManager = {
     getCurrentRun: () => ipc.celticsActive ? { id: "synthetic-celtics-run", status: "running" } : undefined,
     cancelRun: (id: string) => { celticsCancelled.push(id); return true; },
@@ -71,6 +75,12 @@ function harness(active = false, remoteOrigin?: string, ipc: {
     cancelRun: (id: string) => { cancelled.push(id); return true; },
   };
   const imports: Record<string, unknown> = {
+    "../celtics/watcher.js": { createCelticsWatcher(deps: { check: unknown; now: unknown; intervalMs: number }) {
+      assert.equal(deps.check, celticsService.run);
+      assert.equal(typeof deps.now, "function");
+      assert.equal(deps.intervalMs, 60_000);
+      return watcher;
+    } },
     "../instagram/photoSource.js": { createInstagramPhotoSource(token: string) {
       assert.equal(calls.environmentLoads, 1);
       assert.equal(token, "synthetic-test-token");
@@ -99,13 +109,14 @@ function harness(active = false, remoteOrigin?: string, ipc: {
     "../canva/routes.js": { handleCanvaRequest: async () => false },
     "./runManager.js": { createWorkflowRunManager(callback: typeof execute) { execute = callback; return manager; } },
     "./server.js": { createWorkflowServer(value: unknown, origin: string, closing: () => boolean, configuredRemote?: string, store?: unknown,
-      celtics?: { manager: unknown; service: unknown; reviews?: unknown; renderer?: unknown;
+      celtics?: { manager: unknown; service: unknown; reviews?: unknown; renderer?: unknown; watcher?: unknown;
         photos?: { lookup: unknown; previews: unknown; cache: unknown } }) {
       assert.equal(store, handoffStore);
       assert.equal(celtics?.manager, celticsManager);
       assert.equal(celtics?.service, celticsService);
       assert.equal(celtics?.reviews, reviewService);
       assert.equal(celtics?.renderer, renderService);
+      assert.equal(celtics?.watcher, watcher);
       assert.equal(celtics?.photos?.lookup, photoLookup);
       assert.equal(celtics?.photos?.previews, photoPreviews);
       assert.equal(celtics?.photos?.cache, photoCache);
@@ -173,6 +184,7 @@ test("web startup wires Celtics dependencies without executing a draft request",
   const h = harness();
   assert.equal(h.calls.environmentLoads, 1);
   assert.equal(h.celticsExecutions(), 0);
+  assert.equal(h.calls.watcherStops, 0);
   assert.deepEqual(h.celticsCancelled, []);
 });
 
@@ -181,6 +193,7 @@ test("shutdown cancels the Celtics manager's own run independently of coding-ses
     const h = harness(codingActive, undefined, { celticsActive: true });
     h.signals.get("SIGTERM")!();
     h.signals.get("SIGINT")!();
+    assert.equal(h.calls.watcherStops, 1);
     assert.deepEqual(h.celticsCancelled, ["synthetic-celtics-run"]);
     assert.deepEqual(h.cancelled, codingActive ? ["synthetic-run"] : []);
     assert.equal(h.celticsExecutions(), 0);

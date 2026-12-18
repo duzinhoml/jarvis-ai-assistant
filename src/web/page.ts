@@ -50,6 +50,7 @@ export const renderWorkflowPage = (): string => {
     <script src="/client.js" defer></script>
     <script src="/canva-client.js" defer></script>
     <script src="/review-client.js" defer></script>
+    <script src="/watcher-client.js" defer></script>
   </head>
   <body>
     <main>
@@ -115,6 +116,19 @@ export const renderWorkflowPage = (): string => {
         <h3>Saved drafts</h3>
         <p id="celtics-saved-status" class="note">Saved drafts are not loaded yet.</p>
         <ul id="celtics-saved-drafts"></ul>
+      </section>
+      <section aria-labelledby="celtics-watcher-heading">
+        <h2 id="celtics-watcher-heading">Celtics final-score watcher</h2>
+        <p>Opt in to check for a verified final immediately, then 60 seconds after each completed check. Keep your Mac awake and JARVIS running. The watcher starts off after every restart; closing this page does not stop it.</p>
+        <p class="note">The first check may find an earlier final. Photo selection, post preparation and approval stay manual. Nothing is published.</p>
+        <div class="controls">
+          <button id="celtics-watcher-start" type="button" disabled>Enable watcher</button>
+          <button id="celtics-watcher-stop" type="button" disabled>Stop watcher</button>
+          <button id="celtics-watcher-refresh" type="button" disabled>Refresh watcher status</button>
+        </div>
+        <p id="celtics-watcher-status" role="status" aria-live="polite">Loading watcher status…</p>
+        <p id="celtics-watcher-checked" class="note"></p>
+        <p id="celtics-watcher-ready" class="note"></p>
       </section>
       <section aria-labelledby="canva-heading">
         <h2 id="canva-heading">Celtics Hustle — Canva copy</h2>

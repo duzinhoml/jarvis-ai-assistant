@@ -25,6 +25,7 @@ import type { createCelticsRenderReviewService } from "../celtics/renderReviewSe
 import type { createCelticsPhotoService } from "../celtics/photoService.js";
 import type { createCelticsPhotoPreviewService } from "../celtics/photoPreviewService.js";
 import type { createCelticsPhotoPreviewCache } from "../celtics/photoPreviewCache.js";
+import type { createCelticsWatcher } from "../celtics/watcher.js";
 import type { CanvaService } from "../canva/service.js";
 import { createCelticsPhotoSuggestion } from "../celtics/photoSuggestion.js";
 
@@ -39,6 +40,7 @@ type CelticsServerDependencies = {
   service: ReturnType<typeof createCelticsDraftService>;
   reviews?: ReturnType<typeof createCelticsPostReviewService>;
   renderer?: ReturnType<typeof createCelticsRenderReviewService>;
+  watcher?: ReturnType<typeof createCelticsWatcher>;
   photos?: {
     lookup: ReturnType<typeof createCelticsPhotoService>;
     previews: ReturnType<typeof createCelticsPhotoPreviewService>;
@@ -280,6 +282,15 @@ export const createWorkflowServer = (
       return;
     }
 
+    if (request.method === "GET" && request.url === "/watcher-client.js") {
+      response.statusCode = 200;
+      response.setHeader("Content-Type", "text/javascript; charset=utf-8");
+      response.setHeader("Cache-Control", "no-store");
+      response.setHeader("X-Content-Type-Options", "nosniff");
+      response.end(readFileSync(new URL("./watcher-client.js", import.meta.url), "utf8"));
+      return;
+    }
+
     if (request.method === "GET" && request.url === "/review-client.js") {
       response.statusCode = 200;
       response.setHeader("Content-Type", "text/javascript; charset=utf-8");
@@ -304,6 +315,31 @@ export const createWorkflowServer = (
       ))
     )
       return;
+
+    const watcherRoute = request.url?.match(/^\/api\/celtics\/watcher(?:\/(start|stop))?$/);
+    if (watcherRoute) {
+      const action = watcherRoute[1];
+      if (request.method !== (action ? "POST" : "GET")) {
+        sendJson(response, 405, { error: "This watcher route does not support that method." });
+        return;
+      }
+      const watcher = celtics?.watcher;
+      if (!watcher) {
+        sendJson(response, 503, { error: "The Celtics watcher is unavailable. You can still request a draft manually." });
+        return;
+      }
+      try {
+        if (action) {
+          request.resume();
+          if (action === "start") watcher.start();
+          else watcher.stop();
+        }
+        sendJson(response, 200, { watcher: watcher.getStatus() });
+      } catch {
+        sendJson(response, 500, { error: "The watcher request was not confirmed. Refresh its status before retrying." });
+      }
+      return;
+    }
 
     const photoRoute = request.url?.match(
       /^\/api\/celtics\/photos\/(espn-\d+)\/(suggestions|previews\/(\d+)|images\/([0-9a-f-]+)\.png)$/,

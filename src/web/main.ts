@@ -25,6 +25,7 @@ import { createCelticsPhotoPreviewCache } from "../celtics/photoPreviewCache.js"
 import { createCelticsPhotoPreviewService } from "../celtics/photoPreviewService.js";
 import { downloadInstagramPhoto } from "../instagram/photoDownload.js";
 import { decodeCelticsPhoto } from "../celtics/photoDecode.js";
+import { createCelticsWatcher } from "../celtics/watcher.js";
 
 loadWorkflowEnvironment();
 
@@ -35,6 +36,12 @@ const remoteOrigin = process.argv[2];
 const handoffStore = createCodingSessionHandoffStore(codingSessionHandoffPath);
 
 const celticsService = createCelticsDraftService(celticsDraftFilePath);
+const celticsWatcher = createCelticsWatcher({
+  check: celticsService.run,
+  now: Date.now,
+  intervalMs: 60_000,
+});
+
 const instagramPhotoSource = createInstagramPhotoSource(
   process.env.INSTAGRAM_ACCESS_TOKEN,
 );
@@ -88,6 +95,7 @@ const server = createWorkflowServer(
   {
     manager: celticsManager,
     service: celticsService,
+    watcher: celticsWatcher,
     reviews: celticsReviewService,
     renderer: celticsRenderReviewService,
     photos: {
@@ -109,6 +117,7 @@ server.on("error", () => {
 const shutdown = () => {
   if (shuttingDown) return;
   shuttingDown = true;
+  celticsWatcher.stop();
 
   console.log("[workflow-server] Shutdown signal received.");
   void canvaService.close();

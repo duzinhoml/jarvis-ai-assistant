@@ -427,6 +427,16 @@ Image downloads allow only supported Instagram CDN hosts and PNG/JPEG data, with
 
 Live acceptance passed lookup, preview quality, selected-photo preparation on Mac and iPhone, replacement awaiting review, refresh persistence, offline failure followed by retry, and restart recovery. The root suite passed 870 tests, with TypeScript and JavaScript syntax checks passing; separate Python checks cover decoding and rendering. This milestone requires the Mac and JARVIS to be running. It adds no watcher, automatic photo selection, filters, sleep-time execution, or Instagram publishing.
 
+### Opt-in Celtics Final-score Watcher (Milestone 44)
+
+Use **Enable watcher** in the browser to check immediately for the latest verified Celtics final. The server waits 60 seconds after each completed check before checking again, so watcher checks do not overlap. It reuses the existing verification and duplicate-safe draft service. An available draft is marked ready for photo selection; an earlier final may be returned on the first check. Source disagreement preserves the saved draft and asks for review instead of overwriting it. Network failures report uncertainty and retry on a later check.
+
+The browser reads watcher status every five seconds without disabling available buttons during background polling. Enable, Stop and manual Refresh are explicit actions; a lost action reply is recovered by reading status, never repeating the action automatically. Mac and private iPhone views share the same server-side watcher. Closing the page does not stop it. **Stop watcher** cancels active work and clears its timer; JARVIS shutdown also stops it. Every JARVIS restart begins with the watcher disabled. Saved drafts and prepared posts remain persistent.
+
+Keep the Mac awake and JARVIS running. Photo selection, composition, approval and saving the final image remain separate manual steps; nothing is published. To use a ready draft, press **Refresh post review** and select the game. The watcher does not push a notification or replace a staged selection in an open review panel.
+
+User-run checks passed explicit enable/stop, repeated checks without duplicate drafts, shared Mac/iPhone status and stopping, offline retry/recovery, stable polling controls, and shutdown/restart with saved content intact. The root suite passed 886 tests; TypeScript, browser-script syntax and whitespace checks passed. Detecting an actual game's transition to final remains a future live check; synthetic tests cover outcome changes and polling behavior. There is no operation while the Mac sleeps, automatic photo choice, unattended finished-post preparation, or Instagram publishing.
+
 ## Architecture
 
 JARVIS is being developed around several core responsibilities:
@@ -537,6 +547,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Import and review finished PNG posts on Mac/iPhone, with persistent decisions and stale-revision protection (Milestone 41).
 - [x] Prepare a local scorecard from a supplied photo using the approved artwork and manual review (Milestone 42).
 - [x] Find @celtics photo candidates on demand, inspect previews, and prepare a selected photo for manual review (Milestone 43).
+- [x] Watch for verified Celtics finals with opt-in polling, duplicate-safe saving and shared Mac/iPhone status while JARVIS runs (Milestone 44).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 
