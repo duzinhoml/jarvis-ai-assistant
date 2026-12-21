@@ -2,16 +2,16 @@
 
 ## Current milestone and goal
 
-Mark II, Milestone 44: opt-in Celtics final-score watcher while the Mac is awake and JARVIS is running. Photo selection and approval stay manual.
+Mark II, Milestone 45 planned: opt-in automatic post proposals for verified Celtics finals, with safe photo fallback and manual approval.
 
 ## Last completed step
 
-Mac/iPhone controls, repeated checks, offline recovery and restart passed. All 886 tests, TypeScript, browser syntax and whitespace checks passed.
+Milestone 44 and React UI follow-up closed. Live Mac/iPhone final-to-post flow passed; 895 root and 33 browser tests passed.
 
 ## Next small step
 
-Review and commit Milestone 44. At the next game end, verify live final detection creates one ready draft without a manual draft request.
+Commit the completed UI follow-up. Next session, define proposal outcomes and photo-relevance rules before implementing the Milestone 45 pipeline.
 
 ## Known blockers
 
-No known implementation blocker. Actual live-game final transition remains unobserved. Mac must stay awake; selection and approval remain manual.
+No known blocker. Auto-selecting a newly finished game awaits later live testing; opening selects latest successfully. Milestone 45 has no code yet.

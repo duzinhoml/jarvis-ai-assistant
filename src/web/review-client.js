@@ -35,6 +35,8 @@
   let imageUrl;
   let prepareController;
   let photoController;
+  let draftListController;
+  let pageActive = true;
   const suggestions = [];
   const previewUrls = new Set();
   const loadedPreviews = new Map();
@@ -525,6 +527,46 @@
     }
   };
 
+  const syncReadyDraft = async (readyId) => {
+    if (!pageActive || busy || draftListController || typeof readyId !== "string" || !idPattern.test(readyId) ||
+        Array.from(draftSelect.options).some(option => option.value === readyId)) return;
+    const token = version;
+    const controller = new AbortController();
+    draftListController = controller;
+    try {
+      const { response, data } = await requestJson("/api/celtics/drafts", { signal: controller.signal });
+      if (!pageActive || token !== version || busy) return;
+      if (!response.ok || !Array.isArray(data?.drafts)) throw new Error("Invalid saved games response.");
+      const savedGames = data.drafts.map(readDraft).sort((a, b) => Date.parse(b.game.startsAt) - Date.parse(a.game.startsAt));
+      if (new Set(savedGames.map(game => game.id)).size !== savedGames.length || !savedGames.some(game => game.id === readyId)) {
+        throw new Error("Invalid saved games response.");
+      }
+      const selectedId = draftSelect.value;
+      const options = new Map(Array.from(draftSelect.options, option => [option.value, option]));
+      const ordered = [];
+      for (const saved of savedGames) {
+        let option = options.get(saved.id);
+        if (!option) {
+          option = document.createElement("option");
+          option.value = saved.id;
+          option.textContent = gameLabel(saved);
+        }
+        ordered.push(option);
+        options.delete(saved.id);
+      }
+      // Preserve options not present in this response, along with the current selection.
+      ordered.push(...options.values());
+      draftSelect.replaceChildren(...ordered);
+      draftSelect.value = selectedId;
+      controls();
+    } catch {
+      // Keep the current review intact. The next watcher announcement retries
+      // because the missing draft was not added to the options.
+    } finally {
+      if (draftListController === controller) draftListController = undefined;
+    }
+  };
+
   const mutate = async (decision) => {
     if (busy || !draft || review === undefined) return;
     const preparing = decision === "prepare";
@@ -806,8 +848,14 @@
     void mutate("needs_review");
   });
 
+  window.addEventListener("jarvis:celtics-draft-ready", (event) => {
+    void syncReadyDraft(event.detail?.draftId);
+  });
+
   window.addEventListener("pagehide", () => {
+    pageActive = false;
     version++;
+    draftListController?.abort();
     prepareController?.abort();
     photoController?.abort();
     clearFile();
@@ -818,7 +866,10 @@
   });
 
   window.addEventListener("pageshow", (event) => {
-    if (event.persisted) void load();
+    if (event.persisted) {
+      pageActive = true;
+      void load();
+    }
   });
 
   void load();

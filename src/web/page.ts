@@ -1,4 +1,4 @@
-export const renderWorkflowPage = (): string => {
+export const renderLegacyWorkflowPage = (): string => {
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -200,3 +200,9 @@ export const renderWorkflowPage = (): string => {
   </body>
 </html>`;
 };
+
+export const renderWorkflowPage = (): string => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101215"><title>Workspace · JARVIS</title><link rel="stylesheet" href="/ui/app.css">
+<script type="module" src="/ui/app.js"></script></head><body><div id="root"></div>
+<noscript>JARVIS requires JavaScript to prepare sessions and review posts. Enable JavaScript and reload.</noscript></body></html>`;

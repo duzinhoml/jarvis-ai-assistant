@@ -9,7 +9,7 @@ import type {
   WorkflowAdmission,
 } from "../workflows/runTypes.js";
 import type { createWorkflowRunManager } from "./runManager.js";
-import { renderWorkflowPage } from "./page.js";
+import { renderWorkflowPage, renderLegacyWorkflowPage } from "./page.js";
 import { readFileSync } from "node:fs";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -247,6 +247,28 @@ export const createWorkflowServer = (
         });
         return;
       }
+    }
+
+    if (request.method === "GET" && (request.url === "/ui/app.js" || request.url === "/ui/app.css")) {
+      try {
+        const script = request.url === "/ui/app.js";
+        const bytes = readFileSync(new URL(script ? "../../dist/browser/app.js" : "../../dist/browser/app.css", import.meta.url));
+        response.statusCode = 200;
+        response.setHeader("Content-Type", script ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8");
+        response.setHeader("Cache-Control", "no-store");
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.end(bytes);
+      } catch { sendJson(response, 503, { error: "The browser UI build is unavailable. Run npm run build:web and retry." }); }
+      return;
+    }
+
+    if (request.method === "GET" && request.url === "/legacy") {
+      response.statusCode = 200;
+      response.setHeader("Content-Type", "text/html; charset=utf-8");
+      response.setHeader("Cache-Control", "no-store");
+      response.setHeader("X-Content-Type-Options", "nosniff");
+      response.end(renderLegacyWorkflowPage());
+      return;
     }
 
     if (request.method === "GET" && request.url === "/") {

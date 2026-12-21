@@ -1,5 +1,7 @@
 # JARVIS AI Assistant
 
+**Default browser UI:** Workspace and Celtics Studio now use React + TypeScript at the existing JARVIS/Tailscale URL. Run `npm start` as usual; it builds the frontend before starting JARVIS. The optional `npm run preview:ui` serves a separate fixture-only preview on port 4321. See [UI behavior and test coverage](docs/react-browser-redesign.md).
+
 A voice-enabled AI desktop assistant built with **TypeScript** and **Node.js** for macOS, using **OpenAI** for primary language-model requests and **Ollama** for local fallback.
 
 Inspired by Tony Stark's J.A.R.V.I.S. from the Iron Man films, this project aims to develop an intelligent, conversational assistant capable of understanding natural language, responding through speech, interacting with the operating system, and eventually integrating with physical hardware.
@@ -433,9 +435,13 @@ Use **Enable watcher** in the browser to check immediately for the latest verifi
 
 The browser reads watcher status every five seconds without disabling available buttons during background polling. Enable, Stop and manual Refresh are explicit actions; a lost action reply is recovered by reading status, never repeating the action automatically. Mac and private iPhone views share the same server-side watcher. Closing the page does not stop it. **Stop watcher** cancels active work and clears its timer; JARVIS shutdown also stops it. Every JARVIS restart begins with the watcher disabled. Saved drafts and prepared posts remain persistent.
 
-Keep the Mac awake and JARVIS running. Photo selection, composition, approval and saving the final image remain separate manual steps; nothing is published. To use a ready draft, press **Refresh post review** and select the game. The watcher does not push a notification or replace a staged selection in an open review panel.
+Keep the Mac awake and JARVIS running. Photo selection, composition, approval and saving the final image remain separate manual steps; nothing is published. The React Studio adds missing saved games in date order without a refresh and automatically selects the newest game on startup or while the Studio is untouched. Choosing an older game or beginning photo/review work pins that context; incoming games never discard a staged photo or interrupt that review. Failed list reads retry on later watcher checks. The watcher does not push a notification or choose photos.
 
-User-run checks passed explicit enable/stop, repeated checks without duplicate drafts, shared Mac/iPhone status and stopping, offline retry/recovery, stable polling controls, and shutdown/restart with saved content intact. The root suite passed 886 tests; TypeScript, browser-script syntax and whitespace checks passed. Detecting an actual game's transition to final remains a future live check; synthetic tests cover outcome changes and polling behavior. There is no operation while the Mac sleeps, automatic photo choice, unattended finished-post preparation, or Instagram publishing.
+User-run checks passed explicit enable/stop, repeated checks without duplicate drafts, shared Mac/iPhone status and stopping, offline retry/recovery, stable polling controls, and shutdown/restart with saved content intact. The integrated React UI also passed a real ESPN-final → watcher → automatic dropdown update → photo retrieval → prepared-post flow on both Mac and iPhone. Newest-game selection on opening passed live; automatically activating a newly finished game while idle remains a deferred live check, with simulated coverage passing. The root suite passed 895 tests and browser acceptance passed 33 tests; build, TypeScript, formatting and whitespace checks passed. Milestone 44 and the default-UI follow-up are closed. There is no operation while the Mac sleeps, automatic photo choice, unattended finished-post preparation, or Instagram publishing.
+
+### Planned: Automatic Post Proposals (Milestone 45)
+
+Next, build toward one proposed finished post for a newly verified final, ready for manual review on Mac or iPhone. Define the photo-relevance policy first: a publication window or opponent mention is a clue, not proof of game identity. If relevance is uncertain, request photo selection instead of silently choosing. Reuse the approved artwork, caption and revision-protected review flow; preserve existing approved posts and staged user work. No automatic approval, publishing, filters, cloud service, or operation while the Mac sleeps. See the [Milestone 45 scope](docs/milestone-45-post-proposals.md); implementation has not started.
 
 ## Architecture
 
@@ -548,6 +554,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Prepare a local scorecard from a supplied photo using the approved artwork and manual review (Milestone 42).
 - [x] Find @celtics photo candidates on demand, inspect previews, and prepare a selected photo for manual review (Milestone 43).
 - [x] Watch for verified Celtics finals with opt-in polling, duplicate-safe saving and shared Mac/iPhone status while JARVIS runs (Milestone 44).
+- [ ] Prepare opt-in automatic post proposals with explicit photo uncertainty handling and manual review (Milestone 45; planned).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 

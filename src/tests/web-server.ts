@@ -722,8 +722,8 @@ test("page route serves HTML without starting a workflow", async () => {
   const page = (await h.request("GET", "/"));
   assert.equal(page.status, 200);
   assert.equal(page.body, renderWorkflowPage());
-  assert.match(page.body, /id="start-workflow" type="button" disabled/);
-  assert.match(page.body, /id="cancel-workflow" type="button" disabled/);
+  assert.match(page.body, /id="root"/);
+  assert.match(page.body, /type="module" src="\/ui\/app.js"/);
   assert.equal((await h.request("GET", "/", { host: "example.com" })).status, 403);
   assert.equal(h.calls(), 0);
 });

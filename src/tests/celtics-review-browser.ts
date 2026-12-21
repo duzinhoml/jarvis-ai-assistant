@@ -21,7 +21,7 @@ class Element {
   get options() { return this.children; }
   addEventListener(event: string, callback: () => unknown) { this.listeners.set(event, callback); }
   append(...children: Element[]) { for (const child of children) { this.children.push(child); this.value ||= child.value; } }
-  replaceChildren() { this.children = []; this.value = ""; }
+  replaceChildren(...children: Element[]) { this.children = children; this.value = children[0]?.value ?? ""; }
   removeAttribute(name: string) { if (name === "src") this.src = ""; if (name === "href") this.href = ""; }
   fire(event: string) { return this.listeners.get(event)?.(); }
 }
@@ -35,7 +35,7 @@ const initialReview = () => ({ draftId: "espn-123", imageSha256: "a".repeat(64),
   revision: "b".repeat(64), updatedAt: "2026-12-17T12:00:00.000Z", status: "awaiting_review" });
 
 const harness = (settings: { review?: any; imageFails?: boolean; readFails?: boolean; drafts?: any[];
-  renderStatus?: number; waitForRender?: Promise<void>; suggestions?: any[]; previewFails?: boolean } = {}) => {
+  renderStatus?: number; waitForRender?: Promise<void>; waitForDraftSync?: Promise<void>; suggestions?: any[]; previewFails?: boolean } = {}) => {
   const elements = new Map<string, Element>();
   const get = (id: string) => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id)!; };
   get("post-review-image").decode = async () => { if (settings.imageFails) throw new Error("Image unavailable"); };
@@ -46,6 +46,8 @@ const harness = (settings: { review?: any; imageFails?: boolean; readFails?: boo
   const revoked: string[] = [];
   let pagehide: (() => void) | undefined;
   let pageshow: ((event: { persisted: boolean }) => void) | undefined;
+  let readyDraft: ((event: { detail: { draftId: string } }) => void) | undefined;
+  let draftReads = 0;
   class BrowserURL extends URL {
     static createObjectURL() { return `blob:test-${sequence++}`; }
     static revokeObjectURL(url: string) { revoked.push(url); }
@@ -56,6 +58,7 @@ const harness = (settings: { review?: any; imageFails?: boolean; readFails?: boo
     window: { addEventListener: (event: string, callback: (event?: any) => void) => {
       if (event === "pagehide") pagehide = callback;
       if (event === "pageshow") pageshow = callback;
+      if (event === "jarvis:celtics-draft-ready") readyDraft = callback;
     } },
     fetch: async (path: string, options: any) => {
       calls.push({ path, options });
@@ -89,7 +92,11 @@ const harness = (settings: { review?: any; imageFails?: boolean; readFails?: boo
         return json(200, { status: sameImage ? "existing" : "saved", review: current });
       }
       if (settings.readFails) throw new Error("Unavailable");
-      if (path === "/api/celtics/drafts") return json(200, { drafts: settings.drafts ?? [savedGame("123"), savedGame("456")] });
+      if (path === "/api/celtics/drafts") {
+        draftReads++;
+        if (draftReads > 1) await settings.waitForDraftSync;
+        return json(200, { drafts: settings.drafts ?? [savedGame("123"), savedGame("456")] });
+      }
       if (path.includes("/images/")) return {
         status: 200, ok: true, headers: { get: () => "image/png" }, blob: async () => ({ size: 100, type: "image/png" }),
       };
@@ -105,10 +112,74 @@ const harness = (settings: { review?: any; imageFails?: boolean; readFails?: boo
     get("post-review-photo").files = [photo]; get("post-review-photo").fire("change"); return photo;
   };
   return { get, calls, revoked, selectFile, selectPhoto, current: () => current, set: (value: any) => { current = value; },
+    announce: (draftId: string) => readyDraft?.({ detail: { draftId } }), draftReads: () => draftReads,
     loseReply: () => { lostReply = true; }, pagehide: () => pagehide?.(), pageshow: () => pageshow?.({ persisted: true }) };
 };
 const flush = async () => { for (let i = 0; i < 80; i++) await Promise.resolve(); };
 const posts = (h: ReturnType<typeof harness>) => h.calls.filter(call => call.options.method === "POST");
+
+test("ready-game announcements add sorted options without disturbing a staged photo or review", async () => {
+  const settings = { drafts: [savedGame("123")], review: initialReview() };
+  const h = harness(settings); await flush();
+  h.selectPhoto();
+  const image = h.get("post-review-image").src;
+  const notice = h.get("post-review-status").textContent;
+  const newer = savedGame("789"); newer.game.startsAt = "2026-12-19T00:00:00.000Z";
+  settings.drafts.push(newer);
+  h.announce("espn-789"); await flush();
+  assert.deepEqual(h.get("post-review-draft").options.map(option => option.value), ["espn-789", "espn-123"]);
+  assert.equal(h.get("post-review-draft").value, "espn-123");
+  assert.equal(h.get("post-review-photo").value, "C:\\fakepath\\photo.jpg");
+  assert.equal(h.get("post-review-image").src, image);
+  assert.equal(h.get("post-review-status").textContent, notice);
+  assert.equal(h.get("post-review-approve").disabled, true);
+  assert.equal(posts(h).length, 0);
+  const reads = h.draftReads();
+  h.announce("espn-789"); await flush(); assert.equal(h.draftReads(), reads);
+});
+
+test("failed automatic list reads preserve review state and retry on later announcements", async () => {
+  const settings = { drafts: [savedGame("123")], readFails: false };
+  const h = harness(settings); await flush(); h.selectFile();
+  settings.drafts.push(savedGame("789")); settings.readFails = true;
+  h.announce("espn-789"); await flush();
+  assert.equal(h.get("post-review-draft").options.length, 1);
+  assert.equal(h.get("post-review-file").value, "C:\\fakepath\\finished.png");
+  settings.readFails = false; h.announce("espn-789"); await flush();
+  assert.equal(h.get("post-review-draft").options.length, 2);
+  assert.equal(h.get("post-review-file").value, "C:\\fakepath\\finished.png");
+});
+
+test("automatic list synchronization ignores invalid IDs and validates every returned draft", async () => {
+  const settings = { drafts: [savedGame("123")] };
+  const h = harness(settings); await flush();
+  h.announce("bad-id"); await flush(); assert.equal(h.draftReads(), 1);
+  settings.drafts.push(savedGame("789"), savedGame("789"));
+  h.announce("espn-789"); await flush();
+  assert.equal(h.get("post-review-draft").options.length, 1);
+  settings.drafts.pop(); h.announce("espn-789"); await flush();
+  assert.equal(h.get("post-review-draft").options.length, 2);
+});
+
+test("concurrent announcements share one list read and page exit ignores its late reply", async () => {
+  let finish!: () => void;
+  const settings = { drafts: [savedGame("123")], waitForDraftSync: new Promise<void>(resolve => { finish = resolve; }) };
+  const h = harness(settings); await flush(); settings.drafts.push(savedGame("789"));
+  h.announce("espn-789"); h.announce("espn-789");
+  assert.equal(h.draftReads(), 2);
+  h.pagehide(); finish(); await flush();
+  assert.equal(h.get("post-review-draft").options.length, 1);
+});
+
+test("a first saved game becomes selectable without automatically opening a review", async () => {
+  const settings = { drafts: [] as any[] };
+  const h = harness(settings); await flush(); settings.drafts.push(savedGame("789"));
+  h.announce("espn-789"); await flush();
+  assert.equal(h.get("post-review-draft").disabled, false);
+  assert.equal(h.get("post-review-draft").value, "");
+  assert.equal(h.get("post-review-draft").options[0]!.value, "espn-789");
+  assert.equal(h.get("post-review-result").hidden, true);
+});
 
 async function loadCandidate(h: ReturnType<typeof harness>) {
   h.get("post-review-find-photos").fire("click"); await flush();

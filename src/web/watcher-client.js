@@ -47,8 +47,13 @@
       ? `Last completed check: ${new Date(snapshot.lastCheckedAt).toLocaleString()}`
       : "No completed check in this JARVIS session.";
     readyText.textContent = snapshot.readyDraftId
-      ? `Saved draft ${snapshot.readyDraftId} is available. Press Refresh post review below and select its game to choose a photo. Confirm the game date; this may be an earlier final.`
+      ? `Saved draft ${snapshot.readyDraftId} is available for photo selection. Confirm the game date; this may be an earlier final. Your current review is not switched automatically.`
       : "No draft is currently marked ready by the watcher. Existing saved drafts remain available.";
+    if (snapshot.readyDraftId !== null) {
+      window.dispatchEvent(new CustomEvent("jarvis:celtics-draft-ready", {
+        detail: { draftId: snapshot.readyDraftId },
+      }));
+    }
   };
 
   const fetchStatus = async (signal, action) => {

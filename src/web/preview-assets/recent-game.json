@@ -1,0 +1,26 @@
+{
+  "id": "espn-401910136",
+  "game": {
+    "provider": "espn",
+    "gameId": "401910136",
+    "status": "final",
+    "startsAt": "2026-12-19T00:30:00.000Z",
+    "homeTeam": {
+      "id": "2",
+      "displayName": "Boston Celtics",
+      "abbreviation": "BOS",
+      "score": 144
+    },
+    "awayTeam": {
+      "id": "26",
+      "displayName": "Utah Jazz",
+      "abbreviation": "UTAH",
+      "score": 129
+    },
+    "overtimePeriods": 0,
+    "sourceUrl": "https://www.espn.com/nba/game/_/gameId/401910136",
+    "verifiedAt": "2026-12-19T02:53:19.452Z"
+  },
+  "caption": "FINAL \u2618\ufe0f | Celtics 144, Utah Jazz 129\n\nBoston gets the win over Utah Jazz. Who stood out to you tonight?",
+  "createdAt": "2026-12-19T02:53:19.452Z"
+}

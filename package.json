@@ -5,7 +5,12 @@
   "type": "module",
   "scripts": {
     "test": "tsx --test src/tests/*.ts",
-    "start": "node --import tsx src/launcher.ts"
+    "start": "npm run build:web && node --import tsx src/launcher.ts",
+    "build": "npm run build:web",
+    "build:web": "node scripts/build-web.mjs",
+    "preview:ui": "npm run build:web && node --import tsx src/web/preview.ts",
+    "test:ui": "playwright test",
+    "pretest": "npm run build:web"
   },
   "keywords": [],
   "author": "",
@@ -20,11 +25,18 @@
     "ollama": "^0.6.4",
     "openai": "^6.49.0",
     "pngjs": "^7.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "serialport": "^13.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.5",
     "@types/pngjs": "^6.0.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "prettier": "^3.10.3",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
