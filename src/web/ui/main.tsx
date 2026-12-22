@@ -4,6 +4,8 @@ import { createRoot } from "react-dom/client";
 import { useWorkspace, useStudio } from "./model.js";
 import { gameDate, gameLabel } from "./api.js";
 import "./style.css";
+import { useGameday } from "./gameday-model.js";
+import { Gameday } from "./gameday.js";
 
 type IconName =
   | "grid"
@@ -843,6 +845,8 @@ function App() {
   );
   const workspace = useWorkspace();
   const studio = useStudio();
+  const gameday = useGameday();
+  const [studioMode, setStudioMode] = useState("final");
   useEffect(() => {
     const change = () =>
       setRoute(location.hash.startsWith("#/studio") ? "studio" : "workspace");
@@ -854,14 +858,14 @@ function App() {
   }, [route]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (workspace.dirty || studio.photo) {
+      if (workspace.dirty || studio.photo || gameday.photo) {
         event.preventDefault();
         event.returnValue = "";
       }
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [workspace.dirty, studio.photo]);
+  }, [workspace.dirty, studio.photo, gameday.photo]);
   return (
     <div className={`app theme-${route}`}>
       <a className="skip-link" href="#main-content">
@@ -893,7 +897,7 @@ function App() {
           >
             <Icon name="ball" />
             <span>Studio</span>
-            {studio.photo && <i className="nav-unsaved" title="Staged photo" />}
+            {(studio.photo || gameday.photo) && <i className="nav-unsaved" title="Staged photo" />}
           </a>
         </nav>
         <div className="sidebar-foot">
@@ -922,7 +926,12 @@ function App() {
           <Workspace model={workspace} />
         </div>
         <div hidden={route !== "studio"}>
-          <Studio model={studio} />
+          <div className="segmented studio-mode" role="group" aria-label="Post type">
+            <button aria-pressed={studioMode === "final"} onClick={() => setStudioMode("final")}>Final Score</button>
+            <button aria-pressed={studioMode === "gameday"} onClick={() => setStudioMode("gameday")}>Gameday</button>
+          </div>
+          <div hidden={studioMode !== "final"}><Studio model={studio} /></div>
+          <div hidden={studioMode !== "gameday"}><Gameday model={gameday} /></div>
         </div>
       </main>
     </div>

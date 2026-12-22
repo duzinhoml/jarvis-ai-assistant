@@ -1,3 +1,4 @@
+import { fetchInstagramPhotoHistory, type FetchInstagramPhotoWindow } from "./photoHistory.js";
 import {
   isRecord,
   parseInstagramPhotoResponse,
@@ -138,5 +139,22 @@ export const createInstagramPhotoSource = (
     return fetchInstagramPhotoCandidates(accountId, accessToken, signal, fetcher);
   };
 
-  return { fetchPhotos };
+  let historyCache: { key: string; expiresAt: number; result: InstagramPhotoLookupOutcome } | undefined;
+  const fetchPhotosInWindow: FetchInstagramPhotoWindow = async (window, signal) => {
+    signal?.throwIfAborted();
+    if (!accessToken?.trim()) return { status: "unavailable" };
+    const key = `${window.startsAt}/${window.endsAt}`;
+    if (historyCache?.key === key && historyCache.expiresAt > Date.now()) return structuredClone(historyCache.result);
+    if (accountId === null) {
+      const id = await findInstagramAccountId(accessToken, signal, fetcher);
+      signal?.throwIfAborted();
+      if (id === null) return { status: "unavailable" };
+      accountId = id;
+    }
+    const result = await fetchInstagramPhotoHistory(accountId, accessToken, window, signal, fetcher);
+    signal?.throwIfAborted();
+    if (result.status === "available") historyCache = { key, expiresAt: Date.now() + 60000, result: structuredClone(result) };
+    return result;
+  };
+  return { fetchPhotos, fetchPhotosInWindow };
 };

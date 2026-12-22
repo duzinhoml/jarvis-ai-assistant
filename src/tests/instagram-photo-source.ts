@@ -22,7 +22,7 @@ test("source factory keeps a successful account ID private and reuses it while r
     return new Response(JSON.stringify(valid()));
   };
   const source = createInstagramPhotoSource("synthetic-only", fetcher);
-  assert.deepEqual(Object.keys(source), ["fetchPhotos"]);
+  assert.deepEqual(Object.keys(source), ["fetchPhotos", "fetchPhotosInWindow"]);
   assert.equal((await source.fetchPhotos()).status, "available");
   assert.equal((await source.fetchPhotos()).status, "available");
   assert.equal(lookups, 1);

@@ -63,4 +63,17 @@ The TypeScript bridge in `../photoDecode.ts` sends raw photo bytes to this worke
 enforces cancellation, a 30-second timeout and 10 MB output limit, then checks PNG
 dimensions and CRC/decoding before returning the normalized photo and dimensions.
 Synthetic bridge checks run with `node --import tsx --test src/tests/celtics-photo-decode.ts`.
-Downloaded candidates are not connected to browser previews or selection yet.
+Downloaded candidates are connected to browser previews and manual photo selection.
+
+## Gameday
+
+`gameday.py` uses the same Python environment and decoder with isolated assets in
+`../assets/gameday-v1`. Its validated fields are opponent nickname, Boston and
+opponent records, date, ET time, arena name (one line), season and VS/AT. Boston stays left.
+The packaged Canva frame, logo and clipped grain are reused; the photo remains
+unfiltered. TV/streaming information never enters the renderer.
+
+Run `.venv/celtics-renderer/bin/python -B src/tests/celtics-gameday-renderer.py`.
+The web route `/api/celtics/gameday/reviews/:draftId/render` also requires the
+current game revision and revalidates the matchup before invoking this worker.
+See [Gameday flow](../../../docs/celtics-gameday.md).

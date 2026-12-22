@@ -46,7 +46,8 @@ function harness(active = false, remoteOrigin?: string, ipc: {
   const reviewService = { importForReview: () => { throw new Error("Unexpected review import at startup"); } };
   const renderService = { renderForReview: () => { throw new Error("Unexpected rendering at startup"); } };
   const unexpectedPhotoWork = () => { throw new Error("Unexpected photo work at startup"); };
-  const photoSource = { fetchPhotos: unexpectedPhotoWork };
+  const photoSource = { fetchPhotos: unexpectedPhotoWork, fetchPhotosInWindow: unexpectedPhotoWork };
+  const gameday = { syntheticGameday: true };
   const photoLookup = { findForDraft: unexpectedPhotoWork };
   const photoCache = { add: unexpectedPhotoWork, get: unexpectedPhotoWork, list: unexpectedPhotoWork };
   const photoPreviews = { prepareForDraft: unexpectedPhotoWork };
@@ -75,6 +76,7 @@ function harness(active = false, remoteOrigin?: string, ipc: {
     cancelRun: (id: string) => { cancelled.push(id); return true; },
   };
   const imports: Record<string, unknown> = {
+    "../celtics/gameday/index.js": { createGamedayServices(fetchPhotos: unknown) { assert.equal(fetchPhotos, photoSource.fetchPhotosInWindow); return gameday; } },
     "../celtics/watcher.js": { createCelticsWatcher(deps: { check: unknown; now: unknown; intervalMs: number }) {
       assert.equal(deps.check, celticsService.run);
       assert.equal(typeof deps.now, "function");
@@ -110,7 +112,8 @@ function harness(active = false, remoteOrigin?: string, ipc: {
     "./runManager.js": { createWorkflowRunManager(callback: typeof execute) { execute = callback; return manager; } },
     "./server.js": { createWorkflowServer(value: unknown, origin: string, closing: () => boolean, configuredRemote?: string, store?: unknown,
       celtics?: { manager: unknown; service: unknown; reviews?: unknown; renderer?: unknown; watcher?: unknown;
-        photos?: { lookup: unknown; previews: unknown; cache: unknown } }) {
+        photos?: { lookup: unknown; previews: unknown; cache: unknown } }, _handler?: unknown, gamedayServices?: unknown) {
+      assert.equal(gamedayServices, gameday);
       assert.equal(store, handoffStore);
       assert.equal(celtics?.manager, celticsManager);
       assert.equal(celtics?.service, celticsService);

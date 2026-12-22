@@ -51,3 +51,19 @@ export const fetchEspnScoreboard = async (
 
   return data;
 };
+
+/** Historical schedules are separate from the live Final Score/Gameday fetch. */
+export const fetchCelticsSeasonSchedule = async (
+  season: number,
+  seasonType: number,
+  signal?: AbortSignal,
+): Promise<unknown> => {
+  if (!Number.isInteger(season) || season < 2000 || season > 2200 || ![1, 2, 3].includes(seasonType))
+    throw new Error("Invalid Celtics history season.");
+  const url = new URL("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/2/schedule");
+  url.searchParams.set("season", String(season));
+  url.searchParams.set("seasontype", String(seasonType));
+  const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000) });
+  if (!response.ok) throw new Error("The Celtics history source is unavailable.");
+  return response.json();
+};

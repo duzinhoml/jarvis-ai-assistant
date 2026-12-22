@@ -1,0 +1,183 @@
+{
+  "schedule": {
+    "team": {
+      "id": "2",
+      "displayName": "Boston Celtics",
+      "abbreviation": "BOS"
+    },
+    "events": [
+      {
+        "id": "401910175",
+        "date": "2026-12-24T00:30Z",
+        "seasonType": {
+          "id": "2",
+          "type": 2,
+          "name": "Regular Season",
+          "abbreviation": "reg"
+        },
+        "timeValid": true,
+        "competitions": [
+          {
+            "date": "2026-12-24T00:30Z",
+            "timeValid": true,
+            "neutralSite": false,
+            "venue": {
+              "fullName": "TD Garden",
+              "address": {
+                "city": "Boston",
+                "state": "MA"
+              }
+            },
+            "status": {
+              "clock": 0.0,
+              "displayClock": "0.0",
+              "period": 0,
+              "type": {
+                "id": "1",
+                "name": "STATUS_SCHEDULED",
+                "state": "pre",
+                "completed": false,
+                "description": "Scheduled",
+                "detail": "Wed, December 23rd at 7:30 PM EST",
+                "shortDetail": "12/23 - 7:30 PM EST"
+              }
+            },
+            "competitors": [
+              {
+                "homeAway": "home",
+                "team": {
+                  "id": "2",
+                  "displayName": "Boston Celtics",
+                  "abbreviation": "BOS"
+                }
+              },
+              {
+                "homeAway": "away",
+                "team": {
+                  "id": "22",
+                  "displayName": "Portland Trail Blazers",
+                  "abbreviation": "POR"
+                }
+              }
+            ],
+            "broadcasts": [
+              {
+                "type": {
+                  "id": "6",
+                  "shortName": "Subscription Package"
+                },
+                "market": {
+                  "id": "3",
+                  "type": "Away"
+                },
+                "media": {
+                  "shortName": "NBA League Pass"
+                },
+                "lang": "en",
+                "region": "us",
+                "partnered": false
+              },
+              {
+                "type": {
+                  "id": "4",
+                  "shortName": "Streaming"
+                },
+                "market": {
+                  "id": "3",
+                  "type": "Away"
+                },
+                "media": {
+                  "shortName": "BlazerVision"
+                },
+                "lang": "en",
+                "region": "us",
+                "partnered": false
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "scoreboard": {
+    "events": [
+      {
+        "id": "401910175",
+        "date": "2026-12-24T00:30Z",
+        "status": {
+          "clock": 0.0,
+          "displayClock": "0.0",
+          "period": 0,
+          "type": {
+            "id": "1",
+            "name": "STATUS_SCHEDULED",
+            "state": "pre",
+            "completed": false,
+            "description": "Scheduled",
+            "detail": "Wed, December 23rd at 7:30 PM EST",
+            "shortDetail": "12/23 - 7:30 PM EST"
+          }
+        },
+        "competitions": [
+          {
+            "date": "2026-12-24T00:30Z",
+            "timeValid": true,
+            "neutralSite": false,
+            "venue": {
+              "id": "1824",
+              "fullName": "TD Garden",
+              "address": {
+                "city": "Boston",
+                "state": "MA"
+              },
+              "indoor": true
+            },
+            "broadcasts": [
+              {
+                "market": "away",
+                "names": [
+                  "NBA League Pass",
+                  "BlazerVision"
+                ]
+              }
+            ],
+            "competitors": [
+              {
+                "homeAway": "home",
+                "team": {
+                  "id": "2",
+                  "displayName": "Boston Celtics",
+                  "abbreviation": "BOS"
+                },
+                "records": [
+                  {
+                    "name": "overall",
+                    "abbreviation": "Total",
+                    "type": "total",
+                    "summary": "21-8"
+                  }
+                ]
+              },
+              {
+                "homeAway": "away",
+                "team": {
+                  "id": "22",
+                  "displayName": "Portland Trail Blazers",
+                  "abbreviation": "POR"
+                },
+                "records": [
+                  {
+                    "name": "overall",
+                    "abbreviation": "Total",
+                    "type": "total",
+                    "summary": "17-11"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

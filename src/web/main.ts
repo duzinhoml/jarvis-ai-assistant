@@ -26,6 +26,7 @@ import { createCelticsPhotoPreviewService } from "../celtics/photoPreviewService
 import { downloadInstagramPhoto } from "../instagram/photoDownload.js";
 import { decodeCelticsPhoto } from "../celtics/photoDecode.js";
 import { createCelticsWatcher } from "../celtics/watcher.js";
+import { createGamedayServices } from "../celtics/gameday/index.js";
 
 loadWorkflowEnvironment();
 
@@ -105,6 +106,7 @@ const server = createWorkflowServer(
     },
   },
   { service: canvaService, handle: handleCanvaRequest },
+  createGamedayServices(instagramPhotoSource.fetchPhotosInWindow),
 );
 
 server.on("error", () => {

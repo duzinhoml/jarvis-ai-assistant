@@ -13,7 +13,7 @@ import type { CelticsFinalScoreDraft } from "./types.js";
 export const createCelticsPostReviewService = (
   reviewFilePath: string,
   imageDirectory: string,
-  getDraft: (draftId: string) => Promise<CelticsFinalScoreDraft | undefined>,
+  getDraft: (draftId: string) => Promise<Pick<CelticsFinalScoreDraft, "id" | "caption"> | undefined>,
 ) => {
   const reviewStore = createCelticsPostReviewStore(reviewFilePath);
 
@@ -21,10 +21,14 @@ export const createCelticsPostReviewService = (
     draftId: string,
     bytes: Uint8Array,
     expectedRevision: string | null,
+    expectedCaption?: string,
   ): Promise<CelticsPostReviewSaveOutcome> => {
     const draft = await getDraft(draftId);
     if (draft === undefined)
       throw new Error("The saved Celtics draft was not found.");
+
+    if (expectedCaption !== undefined && draft.caption !== expectedCaption)
+      throw new Error("The game details changed while the post was being prepared.");
 
     const saveOutcome = await saveCelticsPostImage(imageDirectory, bytes);
 

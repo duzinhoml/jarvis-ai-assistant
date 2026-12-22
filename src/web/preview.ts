@@ -12,6 +12,7 @@ import type { CodingSessionHandoffSnapshot } from "../workflows/handoffTypes.js"
 import type { CelticsPhotoPreview } from "../celtics/photoTypes.js";
 import { parseStoredCelticsDraft } from "../celtics/draftValidation.js";
 
+import { gamedayPreview } from "./gamedayPreview.js";
 const origin = "http://127.0.0.1:4321";
 const image = readFileSync(
   new URL("./preview-assets/demo-post.png", import.meta.url),
@@ -151,6 +152,7 @@ const cached = new Map<
   string,
   { preview: CelticsPhotoPreview; photo: { bytes: Uint8Array } }
 >();
+const gameday = gamedayPreview(photo);
 const backend = createWorkflowServer(
   manager,
   origin,
@@ -257,6 +259,8 @@ const backend = createWorkflowServer(
       },
     },
   } as unknown as Dependencies,
+  undefined,
+  gameday.dependencies,
 );
 const handler = backend.listeners("request")[0]!;
 const server = createServer((req, res) => {
@@ -273,6 +277,7 @@ const server = createServer((req, res) => {
     }
     if (req.url === "/__preview/reset") {
       watcher.stop();
+      gameday.reset();
       drafts = [first];
       note = {
         note: {
@@ -303,6 +308,8 @@ const server = createServer((req, res) => {
         );
       watcher.stop();
       watcher.start();
+    } else if (req.url === "/__preview/gameday-change") {
+      gameday.changeRecords();
     } else if (req.url === "/__preview/handoff-conflict") {
       note = {
         note: {
@@ -327,6 +334,7 @@ server.listen(4321, "127.0.0.1", () =>
   ),
 );
 const stop = () => {
+  gameday.close();
   watcher.stop();
   server.closeAllConnections();
   server.close();
