@@ -1,3 +1,5 @@
+import { buildLegacyCelticsFinalScoreCaption } from "./caption.js";
+import { parseCaptionContext } from "./captionContext.js";
 import { isCanonicalIsoTimestamp } from "./dates.js";
 import { buildCelticsFinalScoreDraft } from "./draft.js";
 import type { CelticsDraftFile, CelticsFinalScoreDraft } from "./types.js";
@@ -20,6 +22,7 @@ export const parseStoredCelticsDraft = (
         key !== "id" &&
         key !== "game" &&
         key !== "caption" &&
+        key !== "captionContext" &&
         !(allowLegacySvg && key === "scorecardSvg") &&
         key !== "createdAt"
       );
@@ -42,20 +45,28 @@ export const parseStoredCelticsDraft = (
 
   if (!isCanonicalIsoTimestamp(input.createdAt)) return null;
 
+  const captionContext =
+    "captionContext" in input
+      ? parseCaptionContext(input.captionContext, parsedGame)
+      : undefined;
+  if (captionContext === null) return null;
   const expectedDraft = buildCelticsFinalScoreDraft(
     parsedGame,
     input.createdAt,
+    captionContext,
   );
   if (expectedDraft === null) return null;
 
   if (
     input.id !== expectedDraft.id ||
-    input.caption !== expectedDraft.caption
+    (input.caption !== expectedDraft.caption &&
+      (captionContext !== undefined ||
+        input.caption !== buildLegacyCelticsFinalScoreCaption(parsedGame)))
   ) {
     return null;
   }
 
-  return expectedDraft;
+  return { ...expectedDraft, caption: input.caption as string };
 };
 
 export const parseCelticsDraftFile = (

@@ -1,3 +1,4 @@
+import { publishingPreview } from "./publishingPreview.js";
 /** Isolated synthetic preview. No environment loading, credentials, voice, real watcher or live data. */
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -127,11 +128,6 @@ const celtics = {
   getById: async (id: string) =>
     structuredClone(drafts.find((d) => d.id === id)),
 };
-const watcher = createCelticsWatcher({
-  check: async () => ({ status: "existing", draft: drafts[0]! }),
-  now: Date.now,
-  intervalMs: 60000,
-});
 const save = async (id: string, expected: string | null) => {
   const current = reviews.get(id);
   if ((current?.revision ?? null) !== expected)
@@ -147,12 +143,78 @@ const save = async (id: string, expected: string | null) => {
   reviews.set(id, value);
   return { status: "saved" as const, review: value };
 };
+const watcher = createCelticsWatcher({
+  check: async () => ({ status: "existing", draft: drafts[0]! }),
+  now: Date.now,
+  intervalMs: 60000,
+});
 type Dependencies = NonNullable<Parameters<typeof createWorkflowServer>[5]>;
 const cached = new Map<
   string,
   { preview: CelticsPhotoPreview; photo: { bytes: Uint8Array } }
 >();
 const gameday = gamedayPreview(photo);
+const previewReviews = {
+  list: async () => [...reviews.values()],
+  getByDraftId: async (id: string) => structuredClone(reviews.get(id)),
+  getImageForReview: async (id: string, hash: string) =>
+    reviews.get(id)?.imageSha256 === hash ? imageFor(id) : undefined,
+  importForReview: async (
+    id: string,
+    _bytes: unknown,
+    expected: string | null,
+  ) => save(id, expected),
+  saveCaption: async (input: {
+    draftId: string;
+    caption: string;
+    expectedRevision: string;
+  }) => {
+    const value = reviews.get(input.draftId);
+    if (!value) return { status: "not_found" as const };
+    if (value.revision !== input.expectedRevision)
+      return { status: "conflict" as const, review: value };
+    const changed = {
+      ...value,
+      sourceCaption: value.sourceCaption ?? value.caption,
+      caption: input.caption,
+      status: "awaiting_review" as const,
+      revision: sha(`caption-${++revision}`),
+      updatedAt: new Date().toISOString(),
+    };
+    reviews.set(input.draftId, changed);
+    return { status: "saved" as const, review: changed };
+  },
+  decideReview: async (input: {
+    draftId: string;
+    expectedRevision: string;
+    status: "approved" | "needs_review";
+  }) => {
+    const value = reviews.get(input.draftId);
+    if (!value || value.revision !== input.expectedRevision)
+      return { status: "conflict" as const, review: value ?? null };
+    const changed = {
+      ...value,
+      status: input.status,
+      revision: sha(`review-${++revision}`),
+      updatedAt: new Date().toISOString(),
+    };
+    reviews.set(input.draftId, changed);
+    return { status: "saved" as const, review: changed };
+  },
+};
+const publication = publishingPreview(
+  { final: previewReviews, gameday: gameday.dependencies.reviews },
+  async (id, sourceCaption, signal) => {
+    const d = await gameday.dependencies.service.getById(id);
+    if (!d) return false;
+    const r = await gameday.dependencies.service.confirm(
+      id,
+      d.revision,
+      signal,
+    );
+    return r.status === "current" && r.draft.caption === sourceCaption;
+  },
+);
 const backend = createWorkflowServer(
   manager,
   origin,
@@ -185,35 +247,7 @@ const backend = createWorkflowServer(
         expected: string | null,
       ) => save(id, expected),
     },
-    reviews: {
-      list: async () => [...reviews.values()],
-      getByDraftId: async (id: string) => structuredClone(reviews.get(id)),
-      getImageForReview: async (id: string, hash: string) =>
-        reviews.get(id)?.imageSha256 === hash ? imageFor(id) : undefined,
-      importForReview: async (
-        id: string,
-        _bytes: unknown,
-        expected: string | null,
-      ) => save(id, expected),
-      decideReview: async (input: {
-        draftId: string;
-        expectedRevision: string;
-        status: "approved" | "needs_review";
-      }) => {
-        const id = input.draftId;
-        const value = reviews.get(id);
-        if (!value || value.revision !== input.expectedRevision)
-          return { status: "conflict", review: value ?? null };
-        const changed = {
-          ...value,
-          status: input.status,
-          revision: sha(`review-${++revision}`),
-          updatedAt: new Date().toISOString(),
-        };
-        reviews.set(id, changed);
-        return { status: "saved", review: changed };
-      },
-    },
+    reviews: previewReviews,
     photos: {
       lookup: {
         findForDraft: async (id: string) => ({
@@ -261,9 +295,10 @@ const backend = createWorkflowServer(
   } as unknown as Dependencies,
   undefined,
   gameday.dependencies,
+  publication.service,
 );
 const handler = backend.listeners("request")[0]!;
-const server = createServer((req, res) => {
+const server = createServer(async (req, res) => {
   if (req.url?.startsWith("/__preview/")) {
     if (
       req.headers.host !== "127.0.0.1:4321" ||
@@ -277,6 +312,7 @@ const server = createServer((req, res) => {
     }
     if (req.url === "/__preview/reset") {
       watcher.stop();
+      await publication.reset();
       gameday.reset();
       drafts = [first];
       note = {
@@ -296,6 +332,8 @@ const server = createServer((req, res) => {
         status: "awaiting_review",
         updatedAt: "2026-12-19T15:00:00.000Z",
       });
+    } else if (req.url === "/__preview/publish-uncertain") {
+      publication.uncertain();
     } else if (req.url === "/__preview/game") {
       if (!drafts.some((d) => d.id === "espn-401910117"))
         drafts.unshift(
@@ -334,6 +372,7 @@ server.listen(4321, "127.0.0.1", () =>
   ),
 );
 const stop = () => {
+  void publication.close();
   gameday.close();
   watcher.stop();
   server.closeAllConnections();

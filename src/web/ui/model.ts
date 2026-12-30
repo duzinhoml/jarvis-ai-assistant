@@ -1,3 +1,4 @@
+import { useCaption } from "./caption.js";
 import { useEffect, useRef, useState } from "react";
 import {
   json,
@@ -424,8 +425,18 @@ export function useStudio() {
       });
   }, [selected]);
   function chooseGame(id: string, automatic = false) {
-    if (mutation.current || !ids.current.has(id) || id === selected) return;
-    if (automatic && (photo || suggestions.length || loaded.length)) return;
+    if (
+      mutation.current ||
+      caption.saving ||
+      !ids.current.has(id) ||
+      id === selected
+    )
+      return;
+    if (
+      automatic &&
+      (caption.dirty || photo || suggestions.length || loaded.length)
+    )
+      return;
     if (
       photo &&
       !window.confirm(
@@ -579,6 +590,7 @@ export function useStudio() {
   async function loadPhoto(suggestion: Suggestion) {
     if (
       mutation.current ||
+      caption.saving ||
       !draft ||
       loaded.some((p) => p.suggestion.id === suggestion.id)
     )
@@ -669,6 +681,8 @@ export function useStudio() {
   ) {
     if (
       mutation.current ||
+      caption.saving ||
+      ((action === "approved" || action === "needs_review") && caption.dirty) ||
       !draft ||
       review === undefined ||
       (action === "prepare" && !photo) ||
@@ -851,7 +865,21 @@ export function useStudio() {
       );
     }
   }
+  const caption = useCaption(
+    "/api/celtics",
+    selected,
+    review,
+    draft?.caption ?? "",
+    busy || !!photo,
+    async () => {
+      await loadReview(selected, version.current);
+    },
+    () => {
+      followLatest.current = false;
+    },
+  );
   return {
+    caption,
     drafts,
     selected,
     draft,

@@ -21,7 +21,11 @@ export const draftLatestCelticsFinal = async (
   const date = new Date(dependencies.verification.now());
   if (Number.isNaN(date.getTime())) return { status: "unverified" };
 
-  const draft = buildCelticsFinalScoreDraft(outcome.game, date.toISOString());
+  const draft = buildCelticsFinalScoreDraft(
+    outcome.game,
+    date.toISOString(),
+    outcome.captionContext,
+  );
   if (draft === null) return { status: "unverified" };
 
   signal?.throwIfAborted();

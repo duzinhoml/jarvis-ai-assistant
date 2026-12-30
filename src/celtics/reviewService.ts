@@ -13,7 +13,9 @@ import type { CelticsFinalScoreDraft } from "./types.js";
 export const createCelticsPostReviewService = (
   reviewFilePath: string,
   imageDirectory: string,
-  getDraft: (draftId: string) => Promise<Pick<CelticsFinalScoreDraft, "id" | "caption"> | undefined>,
+  getDraft: (
+    draftId: string,
+  ) => Promise<Pick<CelticsFinalScoreDraft, "id" | "caption"> | undefined>,
 ) => {
   const reviewStore = createCelticsPostReviewStore(reviewFilePath);
 
@@ -28,14 +30,21 @@ export const createCelticsPostReviewService = (
       throw new Error("The saved Celtics draft was not found.");
 
     if (expectedCaption !== undefined && draft.caption !== expectedCaption)
-      throw new Error("The game details changed while the post was being prepared.");
+      throw new Error(
+        "The game details changed while the post was being prepared.",
+      );
 
     const saveOutcome = await saveCelticsPostImage(imageDirectory, bytes);
 
+    const current = await reviewStore.getByDraftId(draftId);
+    const preserveCaption =
+      current?.revision === expectedRevision &&
+      current?.sourceCaption === draft.caption;
     return reviewStore.saveForReview({
       draftId,
       imageSha256: saveOutcome.imageSha256,
-      caption: draft.caption,
+      caption: preserveCaption ? current!.caption : draft.caption,
+      ...(preserveCaption ? { sourceCaption: draft.caption } : {}),
       expectedRevision,
     });
   };
@@ -77,6 +86,7 @@ export const createCelticsPostReviewService = (
 
   return {
     list: reviewStore.list,
+    saveCaption: reviewStore.saveCaptionIfCurrent,
     getByDraftId: reviewStore.getByDraftId,
     importForReview,
     getImageForReview,

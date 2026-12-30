@@ -1,3 +1,8 @@
+import {
+  derivePregameWinStreak,
+  specialCaptionEvent,
+  validStreak,
+} from "../captionContext.js";
 import { mkdir, readFile, rename, writeFile, unlink } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -27,7 +32,40 @@ export function buildGamedayCaption(game: GamedayGame): string {
     hour: "numeric",
     minute: "2-digit",
   }).format(new Date(game.startsAt));
-  return `GAMEDAY ☘️ | Celtics (${b.record}) ${home ? "VS" : "AT"} ${getOpponentNickname(o.id, o.abbreviation)} (${o.record})\n\n${date}\n${game.venue} · ${game.location}\n${game.seasonLabel}\nTipoff: ${time} ET\n\n${game.viewingOptions.length ? `Viewing options listed by ESPN: ${game.viewingOptions.join(", ")}. Check regional availability.` : "No viewing information confirmed by the source."}`;
+  const opponentNickname = getOpponentNickname(o.id, o.abbreviation);
+  const winStreak = game.winStreak;
+  const streaking = validStreak(winStreak) && winStreak >= 3;
+  const storyline = streaking
+    ? `Boston takes a ${winStreak}-game win streak ${home ? "back home" : "on the road"} tonight.`
+    : home
+      ? "Back on the parquet tonight."
+      : "Boston is back on the road tonight.";
+  const question = streaking
+    ? `Can the C's make it ${winStreak + 1} straight?`
+    : "Who's taking this one?";
+  const special =
+    game.specialEvent ??
+    (/\b(?:playoffs?|nba cup|finals)\b/i.test(game.seasonLabel)
+      ? game.seasonLabel
+      : undefined);
+  const details = [
+    special,
+    `🏀 ${date}`,
+    `📍 ${game.venue} · ${game.location}`,
+    `🕤 Tipoff: ${time} ET`,
+    game.viewingOptions.length
+      ? `📺 ${game.viewingOptions.join(", ")}`
+      : undefined,
+  ]
+    .filter((line): line is string => !!line)
+    .join("\n");
+  return [
+    `GAMEDAY ☘️ | Celtics (${b.record}) ${home ? "VS" : "AT"} ${opponentNickname} (${o.record})`,
+    storyline,
+    details,
+    question,
+    "#DifferentHere #Celtics #BleedGreen",
+  ].join("\n\n");
 }
 
 export const createGamedayService = (
@@ -82,6 +120,20 @@ export const createGamedayService = (
     signal?.throwIfAborted();
     const game = verifyGameday(candidate, scoreboard, dependencies.now());
     if (!game) return { status: "unverified" };
+    const winStreak = derivePregameWinStreak(
+      schedule,
+      game.gameId,
+      dependencies.now(),
+    );
+    if (winStreak !== undefined) game.winStreak = winStreak;
+    const boardEvent =
+      record(scoreboard) && Array.isArray(scoreboard.events)
+        ? scoreboard.events.find(
+            (e: unknown) => record(e) && e.id === game.gameId,
+          )
+        : undefined;
+    const specialEvent = specialCaptionEvent(candidate, boardEvent);
+    if (specialEvent) game.specialEvent = specialEvent;
     const { verifiedAt: _, ...facts } = game;
     const revision = createHash("sha256")
       .update(JSON.stringify(facts))

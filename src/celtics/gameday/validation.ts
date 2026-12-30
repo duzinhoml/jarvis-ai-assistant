@@ -42,6 +42,12 @@ export function parseGamedayGame(v: unknown): GamedayGame | null {
     !text(v.venue) ||
     !text(v.location) ||
     !text(v.seasonLabel, 40) ||
+    (v.winStreak !== undefined &&
+      (typeof v.winStreak !== "number" ||
+        !Number.isSafeInteger(v.winStreak) ||
+        v.winStreak < 0 ||
+        v.winStreak > 1000)) ||
+    (v.specialEvent !== undefined && v.specialEvent !== "NBA CUP") ||
     !Array.isArray(v.viewingOptions) ||
     v.viewingOptions.length > 12 ||
     !v.viewingOptions.every((x: unknown) => text(x, 80)) ||

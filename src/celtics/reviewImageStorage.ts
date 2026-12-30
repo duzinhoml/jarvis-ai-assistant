@@ -1,4 +1,4 @@
-import { link, mkdir, open, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, open, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {

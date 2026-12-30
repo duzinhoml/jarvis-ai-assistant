@@ -1,3 +1,4 @@
+import { deriveFinalCaptionContext } from "./captionContext.js";
 import { getEspnScoreboardDate } from "./dates.js";
 import {
   findEspnScoreboardCandidate,
@@ -43,5 +44,14 @@ export const verifyLatestCelticsGame = async (
   );
 
   if (game === null) return { status: "unverified" };
-  else return { status: "verified", game };
+  const captionContext = deriveFinalCaptionContext(
+    scheduleReponse,
+    scoreboardResponse,
+    game,
+  );
+  return {
+    status: "verified",
+    game,
+    ...(Object.keys(captionContext).length ? { captionContext } : {}),
+  };
 };

@@ -16,6 +16,8 @@ export type GamedayGame = {
   location: string;
   seasonLabel: string;
   viewingOptions: string[];
+  winStreak?: number;
+  specialEvent?: "NBA CUP";
   sourceUrl: string;
   verifiedAt: string;
 };

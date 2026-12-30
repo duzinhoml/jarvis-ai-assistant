@@ -52,9 +52,11 @@ test("Gameday upload, persistence across navigation, exact renderer, review and 
   await expect(
     page.getByRole("link", { name: "Download Gameday PNG" }),
   ).toBeVisible({ timeout: 15000 });
-  await expect(page.locator(".gameday-page .gameday-caption")).toContainText(
-    "Celtics (21-8) VS Trail Blazers (17-11)",
-  );
+  await expect(
+    page
+      .locator(".gameday-page")
+      .getByRole("textbox", { name: "Post caption" }),
+  ).toHaveValue(/Celtics \(21-8\) VS Trail Blazers \(17-11\)/);
   await page
     .getByRole("button", { name: "Approve Gameday post", exact: true })
     .click();
@@ -115,7 +117,7 @@ test("Gameday opponent candidates and changed-record conflict preserve staged ph
   await page
     .getByRole("button", { name: "Prepare Gameday post", exact: true })
     .click();
-  await expect(page.locator(".gameday-page .feedback")).toContainText(
+  await expect(page.locator(".gameday-page .feedback[role=status]")).toContainText(
     "Game details changed",
   );
   await expect(page.locator(".gameday-page .post-canvas img")).toHaveAttribute(
@@ -131,7 +133,9 @@ test("Gameday opponent candidates and changed-record conflict preserve staged ph
   await expect(
     page.getByRole("link", { name: "Download Gameday PNG" }),
   ).toBeVisible({ timeout: 15000 });
-  await expect(page.locator(".gameday-page .gameday-caption")).toContainText(
-    "Celtics (22-8)",
-  );
+  await expect(
+    page
+      .locator(".gameday-page")
+      .getByRole("textbox", { name: "Post caption" }),
+  ).toHaveValue(/Celtics \(22-8\)/);
 });

@@ -1,3 +1,4 @@
+import type { CelticsCaptionContext } from "./captionContext.js";
 export type FinalScoreTeam = {
   id: string;
   displayName: string;
@@ -42,11 +43,16 @@ export type CelticsVerificationDependencies = {
 };
 
 export type CelticsVerificationOutcome =
-  | { status: "verified"; game: VerifiedCelticsGame }
+  | {
+      status: "verified";
+      game: VerifiedCelticsGame;
+      captionContext?: CelticsCaptionContext;
+    }
   | { status: "not_found" }
   | { status: "unverified" };
 
 export type CelticsFinalScoreDraft = {
+  captionContext?: CelticsCaptionContext;
   id: string;
   game: VerifiedCelticsGame;
   caption: string;
@@ -72,9 +78,7 @@ export type CelticsDraftWorkflowDependencies = {
 };
 
 export type CelticsDraftWorkflowOutcome =
-  | CelticsDraftSaveOutcome
-  | { status: "not_found" }
-  | { status: "unverified" };
+  CelticsDraftSaveOutcome | { status: "not_found" } | { status: "unverified" };
 
 export type FinalScoreCompetition = FinalScoreMatchup & {
   overtimePeriods: number;

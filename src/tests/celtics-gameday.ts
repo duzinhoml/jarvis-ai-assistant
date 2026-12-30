@@ -146,7 +146,8 @@ test("Boston remains first, home VS and away AT; viewing options only enter capt
   assert.equal(text.bostonRecord, "21-8");
   assert.ok(!JSON.stringify(text).includes("League Pass"));
   assert.match(d.caption, /Celtics \(21-8\) VS Trail Blazers \(17-11\)/);
-  assert.match(d.caption, /Viewing options listed by ESPN:/);
+  assert.match(d.caption, /📺 /);
+  assert.ok(!d.caption.includes("Check regional availability"));
   assert.ok(!d.caption.includes(d.game.sourceUrl));
   [d.game.homeTeam, d.game.awayTeam] = [d.game.awayTeam, d.game.homeTeam];
   assert.equal(gamedayText(d).side, "AT");

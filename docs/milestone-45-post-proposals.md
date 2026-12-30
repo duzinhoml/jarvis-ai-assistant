@@ -1,41 +1,22 @@
-# Milestone 45 — Automatic post proposals
+# Milestone 45 — Manual photo choice, captions and Instagram publishing
 
-Status: scoped for the next session; no implementation started.
+Status: complete. Scope updated by the user: remove all automatic background selection. Keep @celtics filtering and manual photo choice, add editable captions and explicit publishing from both Final Score and Gameday. No app cloud deployment.
 
-## Goal
+## Implemented
 
-With an explicit opt-in, turn a newly verified Celtics final into one proposed post that the user can inspect on Mac or iPhone. Keep the Mac awake and JARVIS running. Approval, export and publishing remain manual.
+- Removed the automatic proposal pipeline, watcher composition, visual assessment and proposal controls. The final-score watcher continues to verify/save games and update the dropdown.
+- Both post types have a persistent revision-aware caption editor. Changed text requires approval again, survives navigation, and is preserved on conflicts. Original Gameday fact binding remains available for freshness checks.
+- Publishing is a separate explicit action and confirmation to @celticshustle. Preparation, approval, download and watching never publish.
+- Temporary signed Cloudinary JPEG uploads support Instagram fetching while Studio stays private on the Mac. No public Studio endpoint, extra local port, Render deployment or Tailscale Funnel is added.
+- A persistent journal reserves requests, prevents duplicate publishing, locks in-flight post mutations, records confirmed results and blocks resending uncertain outcomes. Status reconciliation only reads the existing Instagram container. Temporary image cleanup is retried while JARVIS runs.
+- Existing posts and scorecard artwork are preserved. Final Score and Gameday remain independently keyed for publishing.
 
-## First implementation slice
+## Validation and live acceptance
 
-Define a small proposal outcome model and a dependency-injected pipeline for one saved verified game. Prove the pipeline with synthetic checks and an explicit on-demand invocation before connecting it to the watcher. Reuse existing source verification, photo download/decoding, approved scorecard rendering, captions and persistent revision-aware review storage.
+Final root suite: 965 passing tests; browser suite: 51 checks across desktop/iPhone Chromium/WebKit, including 12 manual-publishing/caption cases. TypeScript/build and 22 Python renderer/decoder/JPEG checks pass. Provider and browser automated tests are simulated and do not publish. The user separately completed a real Final Score publish and confirmed refresh/reselect persistence, a disabled publish button and a working post link. The live journal records a published Final Score with a link and zero pending temporary images.
 
-## Decisions to resolve before photo automation
+Milestone complete: the user confirmed live Final Score and Gameday publishing, including persistence, post links and duplicate protection. A read-only journal check confirms both post kinds are published with links and zero pending temporary-image cleanups. See [setup and recovery](instagram-publishing.md).
 
-- What evidence permits a photo to be associated with the game? Existing time-window matching and caption aliases only suggest relevance. Do not treat them as proof.
-- What makes a candidate usable for the approved center-crop layout? Do not imply that a downloaded image is visually suitable merely because it decodes.
-- If no candidate is confidently suitable, produce a visible needs-photo-selection outcome. Keep manual upload and candidate browsing available; do not invent certainty or fetch unrelated photos to fill the gap.
+## Outside scope
 
-The first coding step is the proposal outcome/dependency types, once these decision rules are made explicit. Logging and user-facing wording will be supplied by the assistant, following the user's preference.
-
-## Required behavior
-
-- Automatic proposals are off by default and separately opt-in; enabling final-score watching alone must not silently enable composition.
-- A verified final can lead to one awaiting-review proposal or an explicit request for photo selection.
-- Repeated watcher checks and manual requests must not create duplicate proposals or repeat costly work automatically after uncertain outcomes.
-- Existing approved or user-prepared posts are preserved. A replacement requires explicit user action and existing revision checks.
-- Browser navigation and background updates must preserve an unsaved handoff, selected older game, staged photo and active review.
-- Errors, unavailable photos and cancellation leave prior saved content usable. Shutdown cancels active work and disables automation on restart.
-- Keep the source link and proposed photo provenance visible for review. Continue the approved factual caption format and unchanged scorecard artwork.
-
-## Verification
-
-Test a verified final, unverified result, no candidates, ambiguous relevance, damaged photo, download failure/retry, cancellation, repeated triggers, concurrent/manual changes, saved-review conflicts and restart behavior. Verify the proposal or fallback appears on Mac and iPhone without refreshing or clearing staged work. Confirm nothing is approved or published by automation.
-
-## Outside this milestone
-
-Instagram publishing, automatic approval, notifications, photo filters, cloud hosting, operation while the Mac sleeps, and a redesign of the scorecard.
-
-## Deferred prior-milestone live check
-
-The user confirmed newest-game selection on opening, and the real ESPN-final-to-draft-to-post flow on Mac/iPhone. Test automatic active selection of a newly finished game while Studio is idle at a later game end. Synthetic selection/preservation tests already pass; this is not an acknowledged implementation defect.
+Automatic publishing/scheduling, automatic photo selection, News/IR implementation, cloud execution, filters, editing/deleting Instagram posts and automatic force-retry of uncertain publishing calls.

@@ -1,3 +1,4 @@
+import { useCaption } from "./caption.js";
 import { useEffect, useRef, useState } from "react";
 import {
   json,
@@ -157,7 +158,12 @@ export function useGameday() {
       );
     });
   const chooseGame = (id: string) => {
-    if (lock.current || id === selected || !drafts.some((d) => d.id === id))
+    if (
+      lock.current ||
+      caption.saving ||
+      id === selected ||
+      !drafts.some((d) => d.id === id)
+    )
       return;
     if (
       photo &&
@@ -274,7 +280,8 @@ export function useGameday() {
       );
     });
   const choosePhoto = (p: Candidate) => {
-    if (lock.current || p.suggestion.draftId !== selected) return;
+    if (lock.current || caption.saving || p.suggestion.draftId !== selected)
+      return;
     if (photo && !loaded.some((v) => v.url === photo.url)) release(photo.url);
     setPhoto({ blob: p.blob, url: p.url, name: "Selected @celtics photo" });
     setMessage("Photo staged. Prepare to add your Gameday artwork.");
@@ -299,6 +306,7 @@ export function useGameday() {
     });
   const mutate = (action: "prepare" | "approved" | "needs_review") =>
     run(async () => {
+      if (caption.saving || (action !== "prepare" && caption.dirty)) return;
       if (
         !draft ||
         review === undefined ||
@@ -378,7 +386,18 @@ export function useGameday() {
         );
       }
     });
+  const caption = useCaption(
+    base,
+    selected,
+    review,
+    draft?.caption ?? "",
+    busy || !!photo,
+    async () => {
+      await loadReview(selected);
+    },
+  );
   return {
+    caption,
     drafts,
     draft,
     selected,

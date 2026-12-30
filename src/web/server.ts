@@ -1,3 +1,7 @@
+import type {
+  createPublishingService,
+  PostKind,
+} from "../instagram/publishing/service.js";
 import {
   createServer,
   type ServerResponse,
@@ -170,6 +174,7 @@ export const createWorkflowServer = (
     handle: typeof import("../canva/routes.js").handleCanvaRequest;
   },
   gameday?: GamedayServerDependencies,
+  publishing?: ReturnType<typeof createPublishingService>,
 ) => {
   const originUrl = new URL(expectedOrigin);
 
@@ -259,16 +264,32 @@ export const createWorkflowServer = (
       }
     }
 
-    if (request.method === "GET" && (request.url === "/ui/app.js" || request.url === "/ui/app.css")) {
+    if (
+      request.method === "GET" &&
+      (request.url === "/ui/app.js" || request.url === "/ui/app.css")
+    ) {
       try {
         const script = request.url === "/ui/app.js";
-        const bytes = readFileSync(new URL(script ? "../../dist/browser/app.js" : "../../dist/browser/app.css", import.meta.url));
+        const bytes = readFileSync(
+          new URL(
+            script ? "../../dist/browser/app.js" : "../../dist/browser/app.css",
+            import.meta.url,
+          ),
+        );
         response.statusCode = 200;
-        response.setHeader("Content-Type", script ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8");
+        response.setHeader(
+          "Content-Type",
+          script ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
+        );
         response.setHeader("Cache-Control", "no-store");
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.end(bytes);
-      } catch { sendJson(response, 503, { error: "The browser UI build is unavailable. Run npm run build:web and retry." }); }
+      } catch {
+        sendJson(response, 503, {
+          error:
+            "The browser UI build is unavailable. Run npm run build:web and retry.",
+        });
+      }
       return;
     }
 
@@ -319,7 +340,9 @@ export const createWorkflowServer = (
       response.setHeader("Content-Type", "text/javascript; charset=utf-8");
       response.setHeader("Cache-Control", "no-store");
       response.setHeader("X-Content-Type-Options", "nosniff");
-      response.end(readFileSync(new URL("./watcher-client.js", import.meta.url), "utf8"));
+      response.end(
+        readFileSync(new URL("./watcher-client.js", import.meta.url), "utf8"),
+      );
       return;
     }
 
@@ -348,16 +371,23 @@ export const createWorkflowServer = (
     )
       return;
 
-    const watcherRoute = request.url?.match(/^\/api\/celtics\/watcher(?:\/(start|stop))?$/);
+    const watcherRoute = request.url?.match(
+      /^\/api\/celtics\/watcher(?:\/(start|stop))?$/,
+    );
     if (watcherRoute) {
       const action = watcherRoute[1];
       if (request.method !== (action ? "POST" : "GET")) {
-        sendJson(response, 405, { error: "This watcher route does not support that method." });
+        sendJson(response, 405, {
+          error: "This watcher route does not support that method.",
+        });
         return;
       }
       const watcher = celtics?.watcher;
       if (!watcher) {
-        sendJson(response, 503, { error: "The Celtics watcher is unavailable. You can still request a draft manually." });
+        sendJson(response, 503, {
+          error:
+            "The Celtics watcher is unavailable. You can still request a draft manually.",
+        });
         return;
       }
       try {
@@ -368,35 +398,140 @@ export const createWorkflowServer = (
         }
         sendJson(response, 200, { watcher: watcher.getStatus() });
       } catch {
-        sendJson(response, 500, { error: "The watcher request was not confirmed. Refresh its status before retrying." });
+        sendJson(response, 500, {
+          error:
+            "The watcher request was not confirmed. Refresh its status before retrying.",
+        });
+      }
+      return;
+    }
+
+    const publishingRoute = request.url?.match(
+      /^\/api\/celtics\/(gameday\/)?publishing\/(espn-\d+)(?:\/(start|retry|check))?$/,
+    );
+    if (publishingRoute) {
+      const [, gamedayPart, id, action] = publishingRoute;
+      const kind: PostKind = gamedayPart ? "gameday" : "final";
+      if (request.method !== (action ? "POST" : "GET")) {
+        sendJson(response, 405, {
+          error: "This publishing route does not support that method.",
+        });
+        return;
+      }
+      if (!publishing) {
+        sendJson(response, 503, {
+          error: "Instagram publishing is unavailable.",
+        });
+        return;
+      }
+      try {
+        if (!action) {
+          sendJson(response, 200, await publishing.get(kind, id!));
+          return;
+        }
+        if (action === "check") {
+          request.resume();
+          sendJson(response, 200, await publishing.reconcile(kind, id!));
+          return;
+        }
+        const body = JSON.parse(await readRequestBody(request, 1024));
+        if (
+          !body ||
+          typeof body !== "object" ||
+          Array.isArray(body) ||
+          Object.keys(body).length !== 2 ||
+          typeof body.expectedRevision !== "string" ||
+          !/^[a-f0-9]{64}$/.test(body.expectedRevision) ||
+          body.confirmation !== "publish_to_celticshustle"
+        ) {
+          sendJson(response, 400, {
+            error:
+              "Confirm publishing to @celticshustle with the current approved revision.",
+          });
+          return;
+        }
+        const result = await publishing.start(
+          kind,
+          id!,
+          body.expectedRevision,
+          action === "retry",
+        );
+        sendJson(
+          response,
+          result.status === "started"
+            ? 202
+            : result.status === "busy" || result.status === "conflict"
+              ? 409
+              : result.status === "unconfigured"
+                ? 503
+                : 200,
+          result,
+        );
+      } catch {
+        sendJson(response, 503, {
+          error:
+            "Publishing status was not confirmed. Check Instagram status before taking another action; no request was automatically repeated.",
+        });
       }
       return;
     }
 
     const isGameday = request.url?.startsWith("/api/celtics/gameday/") ?? false;
     const postServices = isGameday ? gameday : celtics;
-    if (request.url === "/api/celtics/gameday/drafts" || request.url === "/api/celtics/gameday/verify") {
+    if (
+      request.url === "/api/celtics/gameday/drafts" ||
+      request.url === "/api/celtics/gameday/verify"
+    ) {
       const verify = request.url.endsWith("/verify");
       if (request.method !== (verify ? "POST" : "GET")) {
-        sendJson(response, 405, { error: "This Gameday route does not support that method." }); return;
+        sendJson(response, 405, {
+          error: "This Gameday route does not support that method.",
+        });
+        return;
       }
-      if (!gameday) { sendJson(response, 503, { error: "Gameday is unavailable." }); return; }
-      if (verify && verifyingGameday) { sendJson(response, 409, { error: "A Gameday verification is already running." }); return; }
+      if (!gameday) {
+        sendJson(response, 503, { error: "Gameday is unavailable." });
+        return;
+      }
+      if (verify && verifyingGameday) {
+        sendJson(response, 409, {
+          error: "A Gameday verification is already running.",
+        });
+        return;
+      }
       const controller = new AbortController();
       const abort = () => controller.abort();
-      const close = () => { if (!response.writableEnded) abort(); };
+      const close = () => {
+        if (!response.writableEnded) abort();
+      };
       const timeout = setTimeout(abort, 30_000);
-      const shutdown = setInterval(() => { if (isShuttingDown()) abort(); }, 100);
-      shutdown.unref(); request.once("aborted", abort); response.once("close", close);
+      const shutdown = setInterval(() => {
+        if (isShuttingDown()) abort();
+      }, 100);
+      shutdown.unref();
+      request.once("aborted", abort);
+      response.once("close", close);
       try {
-        if (verify) { verifyingGameday = true; request.resume(); }
-        const result = verify ? await gameday.service.verify(controller.signal) : { drafts: await gameday.service.list() };
+        if (verify) {
+          verifyingGameday = true;
+          request.resume();
+        }
+        const result = verify
+          ? await gameday.service.verify(controller.signal)
+          : { drafts: await gameday.service.list() };
         controller.signal.throwIfAborted();
         if (!response.destroyed) sendJson(response, 200, result);
       } catch {
-        if (!response.destroyed) sendJson(response, 503, { error: "The next Celtics matchup, records, venue, or tipoff could not be confirmed. Retry when the source is available." });
+        if (!response.destroyed)
+          sendJson(response, 503, {
+            error:
+              "The next Celtics matchup, records, venue, or tipoff could not be confirmed. Retry when the source is available.",
+          });
       } finally {
-        clearTimeout(timeout); clearInterval(shutdown); request.removeListener("aborted", abort); response.removeListener("close", close);
+        clearTimeout(timeout);
+        clearInterval(shutdown);
+        request.removeListener("aborted", abort);
+        response.removeListener("close", close);
         if (verify) verifyingGameday = false;
       }
       return;
@@ -480,7 +615,9 @@ export const createWorkflowServer = (
           if (result.status === "available" && "matches" in result) {
             sendJson(response, 200, {
               status: "available",
-              ...(isGameday && "previousMeeting" in result ? { previousMeeting: result.previousMeeting } : {}),
+              ...(isGameday && "previousMeeting" in result
+                ? { previousMeeting: result.previousMeeting }
+                : {}),
               suggestions: result.matches
                 .slice(0, 40)
                 .map((match) => createCelticsPhotoSuggestion(draftId!, match)),
@@ -515,7 +652,7 @@ export const createWorkflowServer = (
     }
 
     const reviewRoute = request.url?.match(
-      /^\/api\/celtics\/(?:gameday\/)?reviews(?:\/([^/]+)(?:\/(image|render|decision|images\/([^/]+)\.png))?)?$/,
+      /^\/api\/celtics\/(?:gameday\/)?reviews(?:\/([^/]+)(?:\/(image|render|decision|caption|images\/([^/]+)\.png))?)?$/,
     );
 
     if (reviewRoute) {
@@ -527,13 +664,15 @@ export const createWorkflowServer = (
       const uploadImage = request.method === "POST" && action === "image";
       const renderPhoto = request.method === "POST" && action === "render";
       const decideReview = request.method === "POST" && action === "decision";
+      const editCaption = request.method === "POST" && action === "caption";
 
       if (
         !readReview &&
         !readImage &&
         !uploadImage &&
         !renderPhoto &&
-        !decideReview
+        !decideReview &&
+        !editCaption
       ) {
         sendJson(response, 404, { error: "Not found." });
         return;
@@ -553,6 +692,62 @@ export const createWorkflowServer = (
         sendJson(response, 503, {
           error: "The Celtics post review service is unavailable.",
         });
+        return;
+      }
+
+      const editPost = <T>(fn: () => Promise<T>): Promise<T> =>
+        publishing
+          ? publishing.edit(isGameday ? "gameday" : "final", reviewDraftId!, fn)
+          : fn();
+      if (editCaption) {
+        try {
+          const body = JSON.parse(await readRequestBody(request, 12_000));
+          if (
+            !body ||
+            typeof body !== "object" ||
+            Array.isArray(body) ||
+            Object.keys(body).length !== 2 ||
+            typeof body.caption !== "string" ||
+            !body.caption.trim() ||
+            body.caption.length > 2200 ||
+            /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(body.caption) ||
+            typeof body.expectedRevision !== "string" ||
+            !/^[a-f0-9]{64}$/.test(body.expectedRevision)
+          ) {
+            sendJson(response, 400, {
+              error:
+                "Supply a caption of 1–2200 characters and the current expectedRevision.",
+            });
+            return;
+          }
+          if (!reviews.saveCaption) {
+            sendJson(response, 503, {
+              error: "Caption editing is unavailable.",
+            });
+            return;
+          }
+          const result = await editPost(() =>
+            reviews.saveCaption({
+              draftId: reviewDraftId!,
+              caption: body.caption,
+              expectedRevision: body.expectedRevision,
+            }),
+          );
+          sendJson(
+            response,
+            result.status === "not_found"
+              ? 404
+              : result.status === "conflict"
+                ? 409
+                : 200,
+            result,
+          );
+        } catch {
+          sendJson(response, 400, {
+            error:
+              "Caption save was not confirmed. Keep your edits and refresh the saved review before retrying.",
+          });
+        }
         return;
       }
 
@@ -659,13 +854,28 @@ export const createWorkflowServer = (
           }
           if (isGameday && gameday) {
             const revision = request.headers["x-jarvis-game-revision"];
-            if (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision)) {
-              sendJson(response, 400, { error: "The current Gameday revision is required." }); return;
+            if (
+              typeof revision !== "string" ||
+              !/^[a-f0-9]{64}$/.test(revision)
+            ) {
+              sendJson(response, 400, {
+                error: "The current Gameday revision is required.",
+              });
+              return;
             }
-            const checked = await gameday.service.confirm(reviewDraftId!, revision, controller.signal);
+            const checked = await gameday.service.confirm(
+              reviewDraftId!,
+              revision,
+              controller.signal,
+            );
             if (checked.status !== "current") {
-              sendJson(response, 409, { status: "game_changed", draft: checked.status === "changed" ? checked.draft : null,
-                error: "Gameday information changed or this matchup is no longer the next scheduled game. Verify the matchup again. Your photo has not been saved or approved." }); return;
+              sendJson(response, 409, {
+                status: "game_changed",
+                draft: checked.status === "changed" ? checked.draft : null,
+                error:
+                  "Gameday information changed or this matchup is no longer the next scheduled game. Verify the matchup again. Your photo has not been saved or approved.",
+              });
+              return;
             }
           }
           const current = await reviews.getByDraftId(reviewDraftId!);
@@ -686,11 +896,13 @@ export const createWorkflowServer = (
           );
           await writeFile(photoPath, bytes, { mode: 0o600, flag: "wx" });
           controller.signal.throwIfAborted();
-          const result = await renderer.renderForReview(
-            reviewDraftId!,
-            photoPath,
-            expectedRevision,
-            controller.signal,
+          const result = await editPost(() =>
+            renderer.renderForReview(
+              reviewDraftId!,
+              photoPath,
+              expectedRevision,
+              controller.signal,
+            ),
           );
           if (!response.destroyed && !controller.signal.aborted) {
             sendJson(
@@ -837,10 +1049,12 @@ export const createWorkflowServer = (
             });
             return;
           }
-          const result = await reviews.importForReview(
-            reviewDraftId!,
-            bytes,
-            revision === "none" ? null : revision,
+          const result = await editPost(() =>
+            reviews.importForReview(
+              reviewDraftId!,
+              bytes,
+              revision === "none" ? null : revision,
+            ),
           );
           sendJson(response, result.status === "conflict" ? 409 : 200, result);
         } catch (error) {
@@ -899,20 +1113,44 @@ export const createWorkflowServer = (
           if (isGameday && gameday && body.status === "approved") {
             const revision = request.headers["x-jarvis-game-revision"];
             const current = await reviews.getByDraftId(reviewDraftId!);
-            if (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision)) {
-              sendJson(response, 400, { error: "The current Gameday revision is required." }); return;
+            if (
+              typeof revision !== "string" ||
+              !/^[a-f0-9]{64}$/.test(revision)
+            ) {
+              sendJson(response, 400, {
+                error: "The current Gameday revision is required.",
+              });
+              return;
             }
-            const checked = await gameday.service.confirm(reviewDraftId!, revision, AbortSignal.timeout(25_000));
-            if (checked.status !== "current" || current?.caption !== checked.draft.caption) {
-              sendJson(response, 409, { status: "game_changed", draft: checked.status === "changed" || checked.status === "current" ? checked.draft : null,
-                error: "The matchup or its records changed. Prepare and review the updated Gameday post before approving." }); return;
+            const checked = await gameday.service.confirm(
+              reviewDraftId!,
+              revision,
+              AbortSignal.timeout(25_000),
+            );
+            if (
+              checked.status !== "current" ||
+              (current?.sourceCaption ?? current?.caption) !==
+                checked.draft.caption
+            ) {
+              sendJson(response, 409, {
+                status: "game_changed",
+                draft:
+                  checked.status === "changed" || checked.status === "current"
+                    ? checked.draft
+                    : null,
+                error:
+                  "The matchup or its records changed. Prepare and review the updated Gameday post before approving.",
+              });
+              return;
             }
           }
-          const result = await reviews.decideReview({
-            draftId: reviewDraftId!,
-            status: body.status as "approved" | "needs_review",
-            expectedRevision: body.expectedRevision as string,
-          });
+          const result = await editPost(() =>
+            reviews.decideReview({
+              draftId: reviewDraftId!,
+              status: body.status as "approved" | "needs_review",
+              expectedRevision: body.expectedRevision as string,
+            }),
+          );
           sendJson(
             response,
             result.status === "not_found"

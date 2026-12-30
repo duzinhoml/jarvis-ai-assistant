@@ -184,11 +184,15 @@ test("prepare, review, caption copy and PNG download remain manual", async ({
   expect((await download).suggestedFilename()).toMatch(
     /celtics-hustle-espn-.*\.png$/,
   );
-  await expect(page.locator(".caption")).not.toContainText("https://");
+  expect(
+    await page.getByRole("textbox", { name: "Post caption" }).inputValue(),
+  ).not.toContain("https://");
   await page.getByRole("button", { name: "Copy", exact: true }).click();
   expect(
     await page.evaluate(() => document.documentElement.dataset.copiedCaption),
-  ).toBe(await page.locator(".caption").textContent());
+  ).toBe(
+    await page.getByRole("textbox", { name: "Post caption" }).inputValue(),
+  );
 });
 test("handoff conflict preserves local text until explicitly resolved", async ({
   page,

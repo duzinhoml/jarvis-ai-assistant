@@ -1,3 +1,5 @@
+import { PublishingPanel } from "./publishing.js";
+import { CaptionEditor } from "./caption.js";
 import { useRef } from "react";
 import type { useGameday } from "./gameday-model.js";
 import { gameDate } from "./api.js";
@@ -13,10 +15,7 @@ export function Gameday({
   const b = g && (g.homeTeam.id === "2" ? g.homeTeam : g.awayTeam);
   const opponent = g && (g.homeTeam.id === "2" ? g.awayTeam : g.homeTeam);
   const expired = !!g && Date.parse(g.startsAt) <= Date.now();
-  const caption =
-    m.review?.caption ??
-    d?.caption ??
-    "Verify a matchup to prepare its caption.";
+  const caption = m.caption.text;
   return (
     <div className="studio page-content gameday-page">
       <header className="page-heading">
@@ -260,7 +259,7 @@ export function Gameday({
                 <h2>Gameday caption</h2>
               </div>
             </div>
-            <pre className="gameday-caption">{caption}</pre>
+            <CaptionEditor model={m.caption} />
             <button
               className="button secondary"
               disabled={!d}
@@ -321,7 +320,13 @@ export function Gameday({
               <button
                 className="button primary"
                 disabled={
-                  m.busy || !m.review || !!m.photo || !m.savedURL || expired
+                  m.busy ||
+                  m.caption.saving ||
+                  m.caption.dirty ||
+                  !m.review ||
+                  !!m.photo ||
+                  !m.savedURL ||
+                  expired
                 }
                 onClick={() => void m.mutate("approved")}
               >
@@ -329,19 +334,39 @@ export function Gameday({
               </button>
               <button
                 className="button secondary"
-                disabled={m.busy || !m.review || !!m.photo || !m.savedURL}
+                disabled={
+                  m.busy ||
+                  m.caption.saving ||
+                  m.caption.dirty ||
+                  !m.review ||
+                  !!m.photo ||
+                  !m.savedURL
+                }
                 onClick={() => void m.mutate("needs_review")}
               >
                 Gameday needs review
               </button>
               <button
                 className="button quiet"
-                disabled={m.busy || !d}
+                disabled={m.busy || m.caption.saving || !d}
                 onClick={() => void m.refresh()}
               >
                 Refresh Gameday review
               </button>
             </div>
+            <PublishingPanel
+              base="/api/celtics/gameday"
+              id={m.selected}
+              review={m.review}
+              blocked={
+                m.busy ||
+                m.caption.saving ||
+                m.caption.dirty ||
+                !!m.photo ||
+                !m.savedURL ||
+                expired
+              }
+            />
             {m.savedURL && !m.photo && (
               <a
                 className="button secondary"

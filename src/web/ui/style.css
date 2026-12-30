@@ -1319,8 +1319,39 @@ textarea {
   letter-spacing: 1px;
 }
 
-.studio-mode { margin: 24px 40px 0; max-width: 340px; }
-.gameday-page select { width: 100%; }
-.gameday-page .gameday-caption { font-family: inherit; }
-.gameday-page .candidate p { overflow-wrap: anywhere; }
-@media (max-width: 600px) { .studio-mode { margin: 20px 20px 0; } }
+.studio-mode {
+  margin: 24px 40px 0;
+  max-width: 340px;
+}
+.gameday-page select {
+  width: 100%;
+}
+.gameday-page .gameday-caption {
+  font-family: inherit;
+}
+.gameday-page .candidate p {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .studio-mode {
+    margin: 20px 20px 0;
+  }
+}
+
+.caption-editor textarea {
+  width: 100%;
+  min-height: 180px;
+  resize: vertical;
+}
+.caption-editor .inline-actions,
+.publish-panel .inline-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.publish-panel {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line, #303934);
+}

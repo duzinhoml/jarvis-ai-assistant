@@ -76,6 +76,7 @@ function harness(active = false, remoteOrigin?: string, ipc: {
     cancelRun: (id: string) => { cancelled.push(id); return true; },
   };
   const imports: Record<string, unknown> = {
+    "../instagram/publishing/runtime.js": { configuredPublishing: () => ({stop:()=>{}}) },
     "../celtics/gameday/index.js": { createGamedayServices(fetchPhotos: unknown) { assert.equal(fetchPhotos, photoSource.fetchPhotosInWindow); return gameday; } },
     "../celtics/watcher.js": { createCelticsWatcher(deps: { check: unknown; now: unknown; intervalMs: number }) {
       assert.equal(deps.check, celticsService.run);

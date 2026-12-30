@@ -1,3 +1,5 @@
+import { PublishingPanel } from "./publishing.js";
+import { CaptionEditor } from "./caption.js";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -360,7 +362,7 @@ function Studio({ model: m }: { model: ReturnType<typeof useStudio> }) {
     d && (d.game.homeTeam.id === "2" ? d.game.homeTeam : d.game.awayTeam);
   const opponent =
     d && (d.game.homeTeam.id === "2" ? d.game.awayTeam : d.game.homeTeam);
-  const caption = m.review?.caption ?? d?.caption ?? "";
+  const caption = m.caption.text;
   useEffect(() => {
     setCopied(false);
     setCopyError("");
@@ -559,7 +561,7 @@ function Studio({ model: m }: { model: ReturnType<typeof useStudio> }) {
                 </p>
                 <Button
                   icon="image"
-                  disabled={m.busy || !d}
+                  disabled={m.busy || m.caption.saving || !d}
                   onClick={() => void m.findPhotos()}
                 >
                   Find photos
@@ -703,16 +705,14 @@ function Studio({ model: m }: { model: ReturnType<typeof useStudio> }) {
               </Button>
             }
           >
-            <p className="caption" tabIndex={0}>
-              {caption || "Your verified game caption will appear here."}
-            </p>
+            <CaptionEditor model={m.caption} />
             {copyError && (
               <p role="status" className="feedback">
                 {copyError}
               </p>
             )}
             <p className="microcopy">
-              Verified facts only. Source link stays out of the copied caption.
+              Generated from verified facts. Review your edits before posting. Source link stays out of the copied caption.
             </p>
           </Panel>
         </div>
@@ -780,13 +780,26 @@ function Studio({ model: m }: { model: ReturnType<typeof useStudio> }) {
               <Button
                 kind="primary"
                 icon="check"
-                disabled={m.busy || !m.review || !m.savedURL || !!m.photo}
+                disabled={
+                  m.busy ||
+                  m.caption.saving ||
+                  m.caption.dirty ||
+                  !m.review ||
+                  !m.savedURL ||
+                  !!m.photo
+                }
                 onClick={() => void m.mutate("approved")}
               >
                 Approve post
               </Button>
               <Button
-                disabled={m.busy || !m.review || !!m.photo}
+                disabled={
+                  m.busy ||
+                  m.caption.saving ||
+                  m.caption.dirty ||
+                  !m.review ||
+                  !!m.photo
+                }
                 onClick={() => void m.mutate("needs_review")}
               >
                 Needs review
@@ -794,12 +807,24 @@ function Studio({ model: m }: { model: ReturnType<typeof useStudio> }) {
               <Button
                 kind="quiet"
                 icon="refresh"
-                disabled={m.busy || !d}
+                disabled={m.busy || m.caption.saving || !d}
                 onClick={() => void m.refreshReview()}
               >
                 Refresh review
               </Button>
             </div>
+            <PublishingPanel
+              base="/api/celtics"
+              id={m.selected}
+              review={m.review}
+              blocked={
+                m.busy ||
+                m.caption.saving ||
+                m.caption.dirty ||
+                !!m.photo ||
+                !m.savedURL
+              }
+            />
             <div className="export-row">
               <div>
                 <strong>Ready for your feed.</strong>
@@ -897,7 +922,9 @@ function App() {
           >
             <Icon name="ball" />
             <span>Studio</span>
-            {(studio.photo || gameday.photo) && <i className="nav-unsaved" title="Staged photo" />}
+            {(studio.photo || gameday.photo) && (
+              <i className="nav-unsaved" title="Staged photo" />
+            )}
           </a>
         </nav>
         <div className="sidebar-foot">
@@ -926,12 +953,30 @@ function App() {
           <Workspace model={workspace} />
         </div>
         <div hidden={route !== "studio"}>
-          <div className="segmented studio-mode" role="group" aria-label="Post type">
-            <button aria-pressed={studioMode === "final"} onClick={() => setStudioMode("final")}>Final Score</button>
-            <button aria-pressed={studioMode === "gameday"} onClick={() => setStudioMode("gameday")}>Gameday</button>
+          <div
+            className="segmented studio-mode"
+            role="group"
+            aria-label="Post type"
+          >
+            <button
+              aria-pressed={studioMode === "final"}
+              onClick={() => setStudioMode("final")}
+            >
+              Final Score
+            </button>
+            <button
+              aria-pressed={studioMode === "gameday"}
+              onClick={() => setStudioMode("gameday")}
+            >
+              Gameday
+            </button>
           </div>
-          <div hidden={studioMode !== "final"}><Studio model={studio} /></div>
-          <div hidden={studioMode !== "gameday"}><Gameday model={gameday} /></div>
+          <div hidden={studioMode !== "final"}>
+            <Studio model={studio} />
+          </div>
+          <div hidden={studioMode !== "gameday"}>
+            <Gameday model={gameday} />
+          </div>
         </div>
       </main>
     </div>

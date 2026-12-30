@@ -1,3 +1,4 @@
+import { configuredPublishing } from "../instagram/publishing/runtime.js";
 import { createWorkflowRunManager } from "./runManager.js";
 import { createWorkflowServer } from "./server.js";
 import {
@@ -37,12 +38,6 @@ const remoteOrigin = process.argv[2];
 const handoffStore = createCodingSessionHandoffStore(codingSessionHandoffPath);
 
 const celticsService = createCelticsDraftService(celticsDraftFilePath);
-const celticsWatcher = createCelticsWatcher({
-  check: celticsService.run,
-  now: Date.now,
-  intervalMs: 60_000,
-});
-
 const instagramPhotoSource = createInstagramPhotoSource(
   process.env.INSTAGRAM_ACCESS_TOKEN,
 );
@@ -70,9 +65,40 @@ const celticsRenderReviewService = createCelticsRenderReviewService({
   importForReview: celticsReviewService.importForReview,
 });
 
+const celticsWatcher = createCelticsWatcher({
+  check: celticsService.run,
+  now: Date.now,
+  intervalMs: 60_000,
+});
+
 const celticsManager = createCelticsDraftRunManager(celticsService.run);
 
 const canvaService = createConfiguredCanvaService();
+
+const gamedayServices = createGamedayServices(
+  instagramPhotoSource.fetchPhotosInWindow,
+);
+const publishing = configuredPublishing(
+  { final: celticsReviewService, gameday: gamedayServices.reviews },
+  async (id, sourceCaption, signal) => {
+    const draft = await gamedayServices.service.getById(id);
+    if (!draft) return false;
+    const checked = await gamedayServices.service.confirm(
+      id,
+      draft.revision,
+      signal,
+    );
+    return (
+      checked.status === "current" && checked.draft.caption === sourceCaption
+    );
+  },
+  {
+    instagramToken: process.env.INSTAGRAM_ACCESS_TOKEN,
+    cloudName: process.env.CLOUDINARY_CLOUD_NAME,
+    apiKey: process.env.CLOUDINARY_API_KEY,
+    apiSecret: process.env.CLOUDINARY_API_SECRET,
+  },
+);
 
 const manager = createWorkflowRunManager(async (signal, request) => {
   const handoff = await handoffStore.load();
@@ -106,7 +132,8 @@ const server = createWorkflowServer(
     },
   },
   { service: canvaService, handle: handleCanvaRequest },
-  createGamedayServices(instagramPhotoSource.fetchPhotosInWindow),
+  gamedayServices,
+  publishing,
 );
 
 server.on("error", () => {
@@ -120,6 +147,7 @@ const shutdown = () => {
   if (shuttingDown) return;
   shuttingDown = true;
   celticsWatcher.stop();
+  publishing.stop();
 
   console.log("[workflow-server] Shutdown signal received.");
   void canvaService.close();

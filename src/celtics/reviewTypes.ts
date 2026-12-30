@@ -1,12 +1,11 @@
 export type CelticsPostReviewStatus =
-  | "awaiting_review"
-  | "approved"
-  | "needs_review";
+  "awaiting_review" | "approved" | "needs_review";
 
 export type CelticsPostReview = {
   draftId: string;
   imageSha256: string;
   caption: string;
+  sourceCaption?: string;
   status: CelticsPostReviewStatus;
   revision: string;
   updatedAt: string;

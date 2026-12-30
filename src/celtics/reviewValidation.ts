@@ -52,10 +52,20 @@ export const parseStoredCelticsPostReview = (
   if (!Number.isFinite(timestamp)) return null;
   if (new Date(timestamp).toISOString() !== parsedReview.updatedAt) return null;
 
+  if (
+    parsedReview.sourceCaption !== undefined &&
+    (typeof parsedReview.sourceCaption !== "string" ||
+      !parsedReview.sourceCaption.trim() ||
+      parsedReview.sourceCaption.length > 2200)
+  )
+    return null;
   return {
     draftId: parsedReview.draftId,
     imageSha256: parsedReview.imageSha256,
     caption: parsedReview.caption,
+    ...(typeof parsedReview.sourceCaption === "string"
+      ? { sourceCaption: parsedReview.sourceCaption }
+      : {}),
     status: parsedReview.status,
     revision: parsedReview.revision,
     updatedAt: parsedReview.updatedAt,

@@ -444,13 +444,13 @@ User-run checks passed explicit enable/stop, repeated checks without duplicate d
 
 Celtics Studio now has a separate Gameday mode. ESPN schedule/scoreboard agreement supplies the next matchup, both current total records, venue, date and ET tipoff; Boston stays left with home VS / away AT. The packaged Canva PDF preserves the original artwork and typography while game labels remain dynamic. Gameday photo search verifies the last head-to-head meeting across the current/preceding NBA seasons, pages backward through official @celtics media, and returns candidates from that game’s posting window. It shows the previous-game date/source and requires manual photo confirmation; it never substitutes recent unrelated posts. Preparation and approval reverify the game, preserve staged photos on conflicts, and use isolated Gameday storage. No automatic approval or publishing. See [implementation and live acceptance](docs/celtics-gameday.md). Live acceptance passed for the corrected layout, previous-meeting photo search, saved-post recovery after restart and the existing Final Score flow. Final checks passed: 934 root tests, 39 browser checks, 19 Python checks, build and TypeScript. This scope is complete.
 
-### Planned: Automatic Post Proposals (Milestone 45)
+### Manual Photo Choice, Editable Captions and Instagram Publishing (Milestone 45)
 
-Next, build toward one proposed finished post for a newly verified final, ready for manual review on Mac or iPhone. Define the photo-relevance policy first: a publication window or opponent mention is a clue, not proof of game identity. If relevance is uncertain, request photo selection instead of silently choosing. Reuse the approved artwork, caption and revision-protected review flow; preserve existing approved posts and staged user work. No automatic approval, publishing, filters, cloud service, or operation while the Mac sleeps. See the [Milestone 45 scope](docs/milestone-45-post-proposals.md); implementation has not started.
+Celtics Studio retrieves filtered @celtics photos; you choose the background yourself for both Final Score and Gameday. Automatic proposal preparation and OpenAI photo selection have been removed. The watcher still verifies and saves games, but never selects a photo or publishes.
 
-## Architecture
+After preparing a post, edit and save its caption if desired, approve the saved version, then explicitly **Publish to Instagram** and confirm. A changed caption requires approval again. Revision checks preserve conflicting edits, and a persistent publishing journal prevents duplicate posts or blind retries after uncertain replies. Gameday details remain reverified. Temporary JPEG image hosting uses Cloudinary; JARVIS and Studio remain on your Mac/private URL. Private hosting configuration and Instagram publishing permission are required. Existing artwork, saved posts, manual PNG download and caption copying are preserved. See [setup, behavior and live acceptance](docs/instagram-publishing.md).
 
-JARVIS is being developed around several core responsibilities:
+New Final Score captions derive streaks and Boston’s points leader from the existing ESPN responses when available. Gameday captions use home/road storylines, pregame streaks, concise viewing options and the requested hashtags. Existing saved posts and edited captions are preserved. See [caption rules](docs/caption-generation.md) and [six generated examples](docs/caption-examples.md).
 
 ### Conversational AI
 
@@ -559,7 +559,7 @@ Executes approved actions through macOS utilities and AppleScript, including app
 - [x] Prepare a local scorecard from a supplied photo using the approved artwork and manual review (Milestone 42).
 - [x] Find @celtics photo candidates on demand, inspect previews, and prepare a selected photo for manual review (Milestone 43).
 - [x] Watch for verified Celtics finals with opt-in polling, duplicate-safe saving and shared Mac/iPhone status while JARVIS runs (Milestone 44).
-- [ ] Prepare opt-in automatic post proposals with explicit photo uncertainty handling and manual review (Milestone 45; planned).
+- [x] Complete manual Instagram publishing acceptance for Final Score and Gameday (Milestone 45; publication, saved links, duplicate protection and temporary-image cleanup passed).
 - [ ] Integrate Arduino-based hardware.
 - [ ] Explore custom model fine-tuning and training.
 
